@@ -34,7 +34,8 @@ AprilTagFinder::AprilTagFinder()
         const bool succeed =
         cv::solvePnP(tag_corners, corner, K, D, rvec, tvec, false, cv::SOLVEPNP_IPPE_SQUARE);
         if (succeed) {
-          RCLCPP_INFO(
+          // DEBUG: one line per camera image while the tag is in view would flood the log
+          RCLCPP_DEBUG(
             this->get_logger(), "Tag detected: rvec = [%f, %f, %f], tvec = [%f, %f, %f]",
             rvec.at<double>(0), rvec.at<double>(1), rvec.at<double>(2), tvec.at<double>(0),
             tvec.at<double>(1), tvec.at<double>(2));
