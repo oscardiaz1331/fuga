@@ -265,7 +265,6 @@ def generate_launch_description():
                     package='fuga_agents', executable='fuga_agents',
                     arguments=[agent],
                     parameters=[{'use_sim_time': True,
-                                 'require_exit_tag': 'apriltag' in robot_stacks,
                                  'wait_for_start': flag('wait_for_start')}],
                     output='screen'))
             if not after_spawn:

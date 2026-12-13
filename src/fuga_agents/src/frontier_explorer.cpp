@@ -37,19 +37,14 @@ FrontierExplorer::FrontierExplorer()
   tf_buffer_(std::make_unique<tf2_ros::Buffer>(this->get_clock())),
   tf_listener_(std::make_unique<tf2_ros::TransformListener>(*tf_buffer_))
 {
-  search_exits_ = declare_parameter("search_exits", false);
-  require_exit_tag_ = declare_parameter("require_exit_tag", true);
-  exit_tag_frame_ = declare_parameter("exit_tag_frame", std::string("exit_tag"));
-
   subscription_ = this->create_subscription<nav_msgs::msg::OccupancyGrid>(
     "map", 10, [this](const nav_msgs::msg::OccupancyGrid::SharedPtr msg) {map_callback(msg);});
-  cmd_vel_ = this->create_publisher<geometry_msgs::msg::Twist>("cmd_vel", 10);
   // create_timer usa el reloj del nodo (no create_wall_timer): con use_sim_time son
   // 200 ms simulados, así decide al mismo ritmo aunque la simulación vaya acelerada.
   // Hasta que llega el primer /clock el tiempo vale 0 y el timer no salta.
   // 200 ms y no más: es lo que el robot puede quedarse parado al llegar a un goal
-  // antes de recibir el siguiente. Cada tick es barato mientras navega (is_still_frontier
-  // y find_exits); find_frontiers y el BFS solo se ejecutan al elegir.
+  // antes de recibir el siguiente. Cada tick es barato mientras navega
+  // (is_still_frontier); find_frontiers y el BFS solo se ejecutan al elegir.
   using namespace std::chrono_literals;
   timer_ = this->create_timer(200ms, [this]() {step();});
 }
@@ -58,7 +53,6 @@ void FrontierExplorer::on_exit_start()
 {
   navigator_->cancel_goal();
   current_goal_result_ = {};
-  mode_ = Mode::kDone;
 }
 
 void FrontierExplorer::map_callback(const nav_msgs::msg::OccupancyGrid::SharedPtr msg)
@@ -70,31 +64,12 @@ void FrontierExplorer::do_step()
 {
   // El timer puede saltar antes de que SLAM publique el primer mapa
   if (!last_map_) {return;}
-  switch (mode_) {
-    case Mode::kExplore:
-      explore();
-      break;
-    case Mode::kApproachExit:
-      approach_exit();
-      break;
-    case Mode::kFaceExit:
-      face_exit();
-      break;
-    case Mode::kLeave:
-      leave();
-      break;
-    case Mode::kDone:
-      break;
-  }
+  explore();
 }
 
 void FrontierExplorer::explore()
 {
   using namespace std::chrono_literals;
-  // Salir tiene prioridad sobre seguir explorando. El goal de la frontera actual lo
-  // sustituye el de la salida, sin frenar
-  if (search_exits_ && start_exit()) {return;}
-
   if (current_goal_result_.valid()) {
     // Goal en curso: seguir, salvo que su frontera haya desaparecido del mapa
     if (current_goal_result_.wait_for(0s) != std::future_status::ready) {
@@ -130,7 +105,7 @@ void FrontierExplorer::explore()
 
 FrontierExplorer::GoalChoice FrontierExplorer::send_next_goal()
 {
-  const std::optional<Pose2D> robot = robot_pose();
+  const std::optional<Point> robot = robot_pose();
   if (!robot) {return GoalChoice::kNoPose;}
 
   // Encontrar fronteras y elegir una
@@ -196,165 +171,15 @@ FrontierExplorer::GoalChoice FrontierExplorer::send_next_goal()
   const double yaw = std::atan2(target.y - robot->y, target.x - robot->x);
   RCLCPP_INFO(get_logger(), "Frontera elegida: (%.2f, %.2f) m", target.x, target.y);
   current_target_ = target;
-  current_goal_result_ = navigator_->send_goal(make_goal(target, yaw));
+  // 0s: no esperar al servidor. Se llama desde el timer, y esperar bloquearia el nodo
+  // (un solo hilo) hasta 10 s en cada tick mientras Nav2 arranca; si no esta, el goal
+  // vuelve UNKNOWN y se reintenta en el siguiente tick
+  using namespace std::chrono_literals;
+  current_goal_result_ = navigator_->send_goal(make_goal(target, yaw), 0s);
   return GoalChoice::kSent;
 }
 
-bool FrontierExplorer::start_exit()
-{
-  const std::optional<Pose2D> robot = robot_pose();
-  if (!robot) {return false;}
-
-  const auto & info = last_map_->info;
-  std::optional<Exit> best;
-  double best_distance = 0.0;
-  for (const ExitCandidate & c :
-    find_exits(info.width, info.height, last_map_->data, kMinFrontierSize))
-  {
-    const Point door{
-      cell_to_meters(info.origin.position.x, c.door_x, info.resolution),
-      cell_to_meters(info.origin.position.y, c.door_y, info.resolution)};
-    if (near_any(rejected_exits_, door.x, door.y, kFailedRadius)) {continue;}
-    const double distance = std::hypot(door.x - robot->x, door.y - robot->y);
-    if (!best || distance < best_distance) {
-      best = Exit{door, {static_cast<double>(c.out_dx), static_cast<double>(c.out_dy)}};
-      best_distance = distance;
-    }
-  }
-  if (!best) {return false;}
-
-  // El goal de frontera que hubiera en curso lo sustituye el nuevo; su future se descarta
-  exit_ = best;
-  current_target_.reset();
-  replanning_ = false;
-  if (!require_exit_tag_) {
-    RCLCPP_INFO(get_logger(), "Salida en (%.2f, %.2f) m: salgo", exit_->door.x, exit_->door.y);
-    send_leave_goal();
-    return true;
-  }
-  RCLCPP_INFO(
-    get_logger(), "Salida en (%.2f, %.2f) m: voy a comprobar el tag", exit_->door.x,
-    exit_->door.y);
-  // Nav2 no exige la orientación al llegar (yaw_goal_tolerance 3.14): la corrige face_exit()
-  const Point approach{
-    exit_->door.x - exit_->out.x * kExitApproach, exit_->door.y - exit_->out.y * kExitApproach};
-  current_goal_result_ =
-    navigator_->send_goal(make_goal(approach, std::atan2(exit_->out.y, exit_->out.x)));
-  mode_ = Mode::kApproachExit;
-  return true;
-}
-
-void FrontierExplorer::approach_exit()
-{
-  using namespace std::chrono_literals;
-  // Si el tag se ve ya por el camino, no hace falta pararse a girar
-  if (tag_seen_near(exit_->door)) {
-    RCLCPP_INFO(get_logger(), "Tag de la salida visto: salgo");
-    send_leave_goal();
-    return;
-  }
-  if (current_goal_result_.wait_for(0s) != std::future_status::ready) {return;}
-  const rclcpp_action::ResultCode code = current_goal_result_.get();
-  current_goal_result_ = {};
-  if (code != rclcpp_action::ResultCode::SUCCEEDED) {
-    reject_exit("Nav2 no llega delante de la salida");
-    return;
-  }
-  mode_ = Mode::kFaceExit;
-  face_start_ = now();
-}
-
-void FrontierExplorer::face_exit()
-{
-  if (tag_seen_near(exit_->door)) {
-    RCLCPP_INFO(get_logger(), "Tag de la salida visto: salgo");
-    stop_turning();
-    send_leave_goal();
-    return;
-  }
-  if ((now() - face_start_).seconds() > kFaceTimeout) {
-    stop_turning();
-    reject_exit("No se ve el tag");
-    return;
-  }
-  const std::optional<Pose2D> robot = robot_pose();
-  if (!robot) {return;}
-  // Hacia el centro del hueco, no solo hacia fuera: Nav2 deja el robot a hasta
-  // xy_goal_tolerance del objetivo, también de lado, y así el tag queda centrado
-  const double target = std::atan2(exit_->door.y - robot->y, exit_->door.x - robot->x);
-  const double error = std::remainder(target - robot->yaw, 2.0 * M_PI);  // en [-pi, pi]
-  geometry_msgs::msg::Twist cmd;
-  if (std::abs(error) > kFaceTolerance) {
-    cmd.angular.z = std::clamp(kTurnGain * error, -kMaxTurnSpeed, kMaxTurnSpeed);
-  }
-  // Ya orientado se publica 0: el robot espera quieto a que apriltag_ros procese una imagen
-  cmd_vel_->publish(cmd);
-}
-
-void FrontierExplorer::leave()
-{
-  using namespace std::chrono_literals;
-  if (current_goal_result_.wait_for(0s) != std::future_status::ready) {return;}
-  const rclcpp_action::ResultCode code = current_goal_result_.get();
-  current_goal_result_ = {};
-  if (code == rclcpp_action::ResultCode::SUCCEEDED) {
-    RCLCPP_INFO(get_logger(), "Fuera del laberinto");
-    mode_ = Mode::kDone;
-    return;
-  }
-  // El tag ya confirmó que es una salida: merece la pena reintentar antes de descartarla
-  if (++exit_->leave_attempts < kMaxLeaveAttempts) {
-    RCLCPP_WARN(
-      get_logger(), "Nav2 no ha podido salir (intento %d de %d): reintento",
-      exit_->leave_attempts, kMaxLeaveAttempts);
-    send_leave_goal();
-    return;
-  }
-  reject_exit("Nav2 no consigue salir");
-}
-
-void FrontierExplorer::send_leave_goal()
-{
-  const Point outside{
-    exit_->door.x + exit_->out.x * kExitLeave, exit_->door.y + exit_->out.y * kExitLeave};
-  current_goal_result_ =
-    navigator_->send_goal(make_goal(outside, std::atan2(exit_->out.y, exit_->out.x)));
-  mode_ = Mode::kLeave;
-}
-
-void FrontierExplorer::reject_exit(const char * reason)
-{
-  RCLCPP_WARN(
-    get_logger(), "%s: salida (%.2f, %.2f) descartada, sigo explorando", reason, exit_->door.x,
-    exit_->door.y);
-  rejected_exits_.push_back(exit_->door);
-  exit_.reset();
-  mode_ = Mode::kExplore;
-}
-
-bool FrontierExplorer::tag_seen_near(const Point & door) const
-{
-  // apriltag_ros solo publica el TF del tag en las imágenes en que lo detecta, y el
-  // buffer guarda el último unos segundos: hay que mirar que sea reciente
-  geometry_msgs::msg::TransformStamped tf;
-  try {
-    tf = tf_buffer_->lookupTransform(
-      last_map_->header.frame_id, exit_tag_frame_, tf2::TimePointZero);
-  } catch (const tf2::TransformException &) {
-    return false;  // aún no se ha visto nunca
-  }
-  const rclcpp::Time stamp(tf.header.stamp, get_clock()->get_clock_type());
-  if ((now() - stamp).seconds() > kTagMaxAge) {return false;}
-  return std::hypot(tf.transform.translation.x - door.x, tf.transform.translation.y - door.y) <
-         kTagDoorRadius;
-}
-
-void FrontierExplorer::stop_turning()
-{
-  cmd_vel_->publish(geometry_msgs::msg::Twist{});
-}
-
-std::optional<FrontierExplorer::Pose2D> FrontierExplorer::robot_pose() const
+std::optional<FrontierExplorer::Point> FrontierExplorer::robot_pose() const
 {
   geometry_msgs::msg::TransformStamped tf;
   try {
@@ -363,10 +188,7 @@ std::optional<FrontierExplorer::Pose2D> FrontierExplorer::robot_pose() const
     RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "Sin pose del robot: %s", e.what());
     return std::nullopt;
   }
-  const auto & q = tf.transform.rotation;
-  const double yaw =
-    std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
-  return Pose2D{tf.transform.translation.x, tf.transform.translation.y, yaw};
+  return Point{tf.transform.translation.x, tf.transform.translation.y};
 }
 
 geometry_msgs::msg::PoseStamped FrontierExplorer::make_goal(const Point & p, double yaw) const

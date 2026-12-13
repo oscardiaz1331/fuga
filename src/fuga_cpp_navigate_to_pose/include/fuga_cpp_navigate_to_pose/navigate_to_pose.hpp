@@ -26,7 +26,11 @@ public:
   // Si el servidor no está disponible o rechaza el goal, se completa con ResultCode::UNKNOWN.
   // Cada goal tiene su propio future: si se envía uno nuevo antes de que termine el
   // anterior, Nav2 aborta el anterior y su future se completa con ABORTED, sin tocar el nuevo.
-  ResultFuture send_goal(const geometry_msgs::msg::PoseStamped & pose);
+  // server_timeout: how long to wait for the server. Blocks the caller's thread, so a node
+  // that retries from a timer passes 0s (check once and complete with UNKNOWN at once)
+  ResultFuture send_goal(
+    const geometry_msgs::msg::PoseStamped & pose,
+    std::chrono::seconds server_timeout = kServerTimeout);
 
   // Pide a Nav2 cancelar el último goal aceptado. No espera: el future de ese goal se
   // completa con CANCELED cuando Nav2 lo confirma. Devuelve false si no hay goal en
@@ -55,7 +59,7 @@ private:
   // cuando llega su resultado (ver result_callback).
   GoalHandle::SharedPtr current_goal_handle_ = nullptr;
 
-  static constexpr std::chrono::seconds server_timeout_{10};
+  static constexpr std::chrono::seconds kServerTimeout{10};
   static inline const rclcpp::Duration nav_timeout_{std::chrono::seconds(30)};
 };
 

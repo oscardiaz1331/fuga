@@ -233,11 +233,8 @@ def generate_launch_description():
                 package='fuga_agents', executable='fuga_agents',
                 arguments=[agent_name],
                 # use_sim_time: el agente usa now() (exit_timeout) y
-                # frontier_explorer un timer con el reloj del nodo.
-                # require_exit_tag: sin detector, frontier_explorer sale sin
-                # esperar al tag
-                parameters=[{'use_sim_time': True,
-                             'require_exit_tag': 'apriltag' in stacks}],
+                # frontier_explorer un timer con el reloj del nodo
+                parameters=[{'use_sim_time': True}],
                 output='screen')
             # Lifecycle node: autostart hace configure (carga meta.yaml) y
             # activate (empieza a juzgar) en cuanto arranca

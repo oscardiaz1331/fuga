@@ -22,16 +22,18 @@ bool NavigateToPoseCpp::cancel_goal() const
 }
 
 NavigateToPoseCpp::ResultFuture NavigateToPoseCpp::send_goal(
-  const geometry_msgs::msg::PoseStamped & pose)
+  const geometry_msgs::msg::PoseStamped & pose, std::chrono::seconds server_timeout)
 {
   // Promesa propia de este goal; las lambdas de abajo la capturan (ver ResultPromise)
   auto promise = std::make_shared<std::promise<rclcpp_action::ResultCode>>();
   ResultFuture future = promise->get_future().share();
 
-  if (!action_client_->wait_for_action_server(server_timeout_)) {
-    RCLCPP_ERROR(
-      node_.get_logger(), "Servidor de acción 'navigate_to_pose' no disponible tras %ld s",
-      static_cast<long>(server_timeout_.count()));
+  if (!action_client_->wait_for_action_server(server_timeout)) {
+    // Throttled: a caller that retries every tick would flood the log
+    RCLCPP_ERROR_THROTTLE(
+      node_.get_logger(), *node_.get_clock(), 5000,
+      "Servidor de acción 'navigate_to_pose' no disponible tras %ld s",
+      static_cast<long>(server_timeout.count()));
     promise->set_value(rclcpp_action::ResultCode::UNKNOWN);
     return future;
   }
