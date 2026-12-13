@@ -1,0 +1,49 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: true
+      Cell Size: 1
+      Plane Cell Count: 60
+      Reference Frame: <Fixed Frame>
+      Value: true
+    # Race standings published by the arbiter. Transient Local: they arrive
+    # even if RViz starts after the last change
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Clasificacion
+      Enabled: true
+      Namespaces:
+        race: true
+      Topic:
+        Value: /race_markers
+        Depth: 1
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Value: true
+  Enabled: true
+  Global Options:
+    # Gazebo's world frame, the one the markers use. Nobody publishes it on TF:
+    # being the fixed frame, RViz does not need it
+    Fixed Frame: world
+    Frame Rate: 30
+  Name: root
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+  Value: true
+  Views:
+    Current:
+      Class: rviz_default_plugins/TopDownOrtho
+      Name: Current View
+      Scale: 20
+      X: 20
+      Y: 5
+      Value: TopDownOrtho (rviz_default_plugins)
+    Saved: ~
+Window Geometry:
+  Height: 700
+  Width: 1200
