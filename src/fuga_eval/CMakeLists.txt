@@ -63,6 +63,8 @@ if(BUILD_TESTING)
   target_link_libraries(test_map_capture fuga_eval_lib)
   ament_add_gtest(test_ranking test/test_ranking.cpp)
   target_link_libraries(test_ranking fuga_eval_lib)
+  ament_add_gtest(test_judge test/test_judge.cpp)
+  target_link_libraries(test_judge fuga_eval_lib)
 endif()
 
 ament_package()
