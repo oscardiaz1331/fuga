@@ -112,7 +112,9 @@ void FrontierExplorer::explore()
       }
       return;
     }
-    if (current_goal_result_.get() != rclcpp_action::ResultCode::SUCCEEDED && !replanning_ &&
+    // Only ABORTED means Nav2 tried and could not get there. UNKNOWN (goal rejected,
+    // e.g. Nav2 not active yet, or no server) is retried on the next tick
+    if (current_goal_result_.get() == rclcpp_action::ResultCode::ABORTED && !replanning_ &&
       current_target_)
     {
       RCLCPP_WARN(get_logger(), "Frontera fallida, no se volverá a intentar");
