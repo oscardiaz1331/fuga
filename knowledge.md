@@ -469,9 +469,9 @@ Decide si una ejecucion ha terminado y como: si el robot ha salido del laberinto
 en cuanto tiempo y con que longitud de camino. Escribe una fila por ejecucion en
 un CSV, para comparar agentes y laberintos.
 
-**Estado:** libreria (`fuga_eval_lib`) y nodo (`judge_node`) compilan, y el
-bringup los lanza. Probado el nodo con poses publicadas a mano (`no_start`); falta
-una ejecucion completa con Gazebo.
+**Estado:** libreria (`fuga_eval_lib`) y nodo (`judge_node`) probados con
+ejecuciones completas en Gazebo: el bringup lo lanza, el juez escribe la fila y todo
+se cierra. Para varios robots, el arbitro (seccion 12) reutiliza la misma libreria.
 
 ### Libreria (sin ROS)
 
@@ -482,6 +482,7 @@ una ejecucion completa con Gazebo.
 | `geometry.hpp` | `Point`, `Bounds`, `is_outside()` |
 | `path_length.hpp` | Suma la distancia recorrida; solo cuenta un tramo cuando la pose se ha alejado `min_step` del ultimo punto contado, para que el ruido no la infle |
 | `csv.hpp` | Cabecera, filas y `append_row()` del CSV de resultados |
+| `ranking.hpp` | `rank()`: puesto de cada robot en una carrera (seccion 12) |
 
 `Judge::update(t, p)` recibe cada pose con su hora:
 - ESPERANDO: guarda la primera pose. Pasa a CORRIENDO cuando el robot se aleja mas
@@ -494,7 +495,19 @@ Columnas del CSV: `date,algorithm,seed,width,height,difficulty,result,time_s,`
 
 ### Nodo (`judge_node`)
 
-Adaptador fino entre ROS y la libreria:
+Adaptador fino entre ROS y la libreria. Es un *lifecycle node*:
+- `configure`: lee `meta.yaml` y crea el `Judge`. Si falla, `FAILURE` y se queda en
+  `unconfigured`.
+- `activate`: se suscribe a `/ground_truth/pose`. Es la salida: solo juzga mientras
+  esta activo. Las suscripciones normales no se pausan con el estado, por eso se
+  crea aqui y se suelta en `deactivate`; `cleanup` suelta tambien el `Judge`.
+- El bringup lo lanza con `LifecycleNode(..., autostart=True)`, que hace
+  configure + activate al arrancar. A mano:
+  `ros2 lifecycle set /judge configure` y luego `activate`.
+- Los parametros se declaran en el constructor y se leen en `configure`; asi
+  `cleanup` -> `configure` vuelve a funcionar (declararlos dos veces lanza excepcion).
+- Cada callback de transicion tiene que devolver `CallbackReturn`; sin `return`, es
+  comportamiento indefinido.
 - `JudgeConfig` sale de dos sitios: `bounds` de `meta.yaml` (con `load_meta()`), y
   `timeout`, `start_timeout`, `exit_margin`, `start_threshold` y `min_step` de
   parametros ROS. `meta.yaml` describe el laberinto; los tiempos y margenes son del juez.
@@ -696,8 +709,11 @@ x = *i* · (`width` + `gap`). Con ellos se colocan los laberintos y el spawn
 robot no vea el laberinto de otro por las salidas. El log los muestra al arrancar
 (`Offsets de los laberintos: r0 (0.0, 0.0), r1 (22.0, 0.0)`). La odometria, SLAM y
 los agentes no los necesitan (todo nace en el spawn de cada robot); la pose real
-(`/r<i>/ground_truth/pose`) si va en coordenadas del mundo: un arbitro tiene que
-restar el offset antes de compararla con el `meta.yaml` del robot.
+(`/r<i>/ground_truth/pose`) si va en coordenadas del mundo: el arbitro (seccion 12)
+resta el offset antes de compararla con el `meta.yaml` del robot.
+
+`wait_for_start:=true` (por defecto `false`) pasa el parametro a cada agente: espera
+quieto a la salida del arbitro (seccion 12). Lo usa `race.launch.py`.
 
 **Que separa a los robots** (cada trampa, con su arreglo):
 
@@ -735,22 +751,104 @@ rviz2 --ros-args -r /tf:=/r0/tf -r /tf_static:=/r0/tf_static -p use_sim_time:=tr
 ```
 
 Coste: cada robot con `frontier_explorer` lleva su slam_toolbox y su Nav2 completo.
-Con dos, Nav2 tarda mas en activarse (ver Pendiente).
+Con dos, Nav2 tarda mas en activarse. Mientras no esta activo, Nav2 rechaza los goals
+(`UNKNOWN`) y el explorador los reintenta en el siguiente tick; solo descarta una
+frontera si Nav2 lo intento y no llego (`ABORTED`).
 
-## 12. Pendiente
+## 12. Carrera (race.launch.py)
+
+```bash
+ros2 launch fuga_bringup race.launch.py n:=3 seed:=7 agent:=wall_follower,pledge,frontier_explorer
+ros2 topic echo /race_status
+ros2 lifecycle get /arbiter
+ros2 launch fuga_bringup race.launch.py n:=2 width:=3 height:=3 headless:=true bag:=false  # prueba rapida
+```
+
+`multi.launch.py` (seccion 11) mas el arbitro. Argumentos propios: `timeout` (600 s),
+`start_timeout` (60 s) y `bag` (`true`). No se cierra al terminar: Ctrl+C.
+
+**Mensajes** (`fuga_interfaces`):
+- `RobotResult`: `name`, `algorithm`, `state` (`WAITING`, `RUNNING`, `EXIT`,
+  `TIMEOUT`, `NO_START`), `time_s`, `path_length_m` y `rank`.
+- `RaceStatus`: `header`, `state` (`WAITING`, `RUNNING`, `FINISHED`) y
+  `RobotResult[] robots`, en el orden del parametro `robots`.
+- Paquete solo de interfaces: `rosidl_generate_interfaces` en el CMake y
+  `<member_of_group>rosidl_interface_packages</member_of_group>` en el
+  `package.xml` (sin el, compila pero no genera nada). Desde otro paquete C++:
+  `find_package(fuga_interfaces)` y `${fuga_interfaces_TARGETS}` en
+  `target_link_libraries`.
+- No hay `srv/StartRace`: dar la salida es activar el arbitro.
+
+**Arbitro** (`arbiter_node`, en `fuga_eval`). *Lifecycle node*, como el juez:
+- Parametros: cinco listas con un elemento por robot, en el mismo orden
+  (`robots`, `algorithms`, `meta_files`, `offsets_x`, `offsets_y`), y los mismos
+  `timeout`, `start_timeout`... que el juez. `race.launch.py` las rellena con los
+  `compute_offsets()` de `multi.launch.py`.
+- `configure`: comprueba que las listas tengan el mismo tamano, lee el `meta.yaml`
+  de cada robot y crea un `Judge` por robot.
+- `activate`: la salida. Una suscripcion a `/<robot>/ground_truth/pose` por robot;
+  la lambda captura el indice (`[this, i]`) para saber de quien es cada pose. A cada
+  pose le resta el offset del robot (coordenadas del mundo -> de su laberinto).
+- Publica `/race_status` y `/race_markers` solo cuando algo cambia (un robot empieza
+  a moverse o termina), no con cada pose. QoS `transient_local`: quien se suscribe
+  tarde (RViz, un agente, `ros2 topic echo`) recibe el ultimo. Para verlo con echo
+  hace falta `--qos-durability transient_local`.
+
+**Clasificacion** (`rank()` en `ranking.hpp`, sin ROS, con gtest): solo se clasifican
+los `exit`, por tiempo; si empatan en tiempo, gana el recorrido mas corto; si empatan
+en los dos, comparten puesto y se salta el siguiente (1, 1, 3). `timeout`,
+`no_start` y los que siguen corriendo tienen puesto 0. El tiempo cuenta desde que
+cada robot empieza a moverse, asi que uno que aun corre puede acabar por delante de
+uno ya clasificado: los puestos son definitivos solo cuando terminan todos.
+
+**La salida.** Activar el arbitro no para a los robots: sin mas, los agentes
+arrancan en cuanto se lanzan y pueden salir antes de que el arbitro escuche.
+- `FugaAgent` (la base de los tres agentes) tiene el parametro `wait_for_start`. Con
+  `true`, `step()` no hace nada hasta que `/race_status` llega con `RUNNING`. Se
+  suscribe con `transient_local` y topic absoluto (los agentes estan en `/r<i>`, el
+  arbitro en la raiz). Una vez dada, la salida no se quita: si el agente dejara de
+  llamar a `step()`, el DiffDrive seguiria aplicando el ultimo `cmd_vel`.
+- `race.launch.py` lanza el arbitro sin `autostart`. Lo configura cuando arranca
+  su proceso (`OnProcessStart` + `ChangeState`) y lo activa cuando estan las dos
+  cosas: el arbitro en `inactive` (`OnStateTransition`) y todos los procesos
+  `fuga_agents` arrancados (`OnProcessStart` con una funcion como `target_action`,
+  que cuenta). Si luego se desactiva para pausar, no se reactiva solo.
+- `wait_for_start` se fuerza con `SetLaunchConfiguration` antes de los argumentos de
+  `multi`: `DeclareLaunchArgument` solo pone su valor por defecto si no hay ninguno.
+- SLAM, Nav2 y el detector si arrancan antes de la salida: el explorador sale con
+  Nav2 ya activo. Aun asi tarda en moverse, por eso `start_timeout` es 60 s.
+- Los agentes no reciben la salida en el mismo instante: hasta ~3 s de diferencia
+  con 3 robots (descubrimiento DDS de la suscripcion). No cambia la clasificacion,
+  porque cada uno se cronometra desde que se mueve.
+
+**RViz** (`fuga_bringup/rviz/race.rviz`): un `MarkerArray` de textos
+(`TEXT_VIEW_FACING`) encima de cada laberinto y un titulo. Van en el frame `world`
+de Gazebo, que nadie publica en TF: como es el *Fixed Frame* de la vista, RViz no
+necesita TF para dibujarlos. La pantalla usa `Durability: Transient Local`. Textos
+sin tildes: la fuente de RViz puede no tenerlas.
+
+**rosbag2.** `ros2 bag record -o <folder>/bags/race_<fecha>` con `/clock`,
+`/race_status`, `/race_markers` y `/r<i>/ground_truth/pose`; sin sensores, para que
+el bag no sea enorme (45 s de carrera: ~40 000 mensajes, casi todos `/clock`). Se
+cierra bien con Ctrl+C. Revisar y reproducir:
+
+```bash
+ros2 bag info /tmp/maze_multi/bags/race_<fecha>
+ros2 bag play /tmp/maze_multi/bags/race_<fecha> -r 4
+ros2 topic echo /race_status fuga_interfaces/msg/RaceStatus   # con el tipo: aun no hay publisher
+rviz2 -d $(ros2 pkg prefix fuga_bringup)/share/fuga_bringup/rviz/race.rviz
+```
+
+## 13. Pendiente
 
 - `package.xml`: rellenar `<description>` en `fuga_description`, `fuga_agents`,
   `fuga_slam` y `fuga_eval`, y `<license>` en `maze_export` (siguen con TODO).
-- Probar el bringup con agente + juez de principio a fin en Gazebo (seccion 9).
-- Tests gtest de `fuga_eval_lib`: solo hay `test/test_map_capture.cpp`; faltan
-  `Judge`, `PathLength`, `csv` y `meta`.
+- Tests gtest de `fuga_eval_lib`: hay `test_map_capture.cpp` y `test_ranking.cpp`;
+  faltan `Judge`, `PathLength`, `csv` y `meta`.
 - Tamano de celda (1 m) duplicado: `kCell` en `maze_export/export.hpp`, el `+ 0.5`
   con que `bringup.launch.py` pasa de `start_x`/`start_y` a la posicion del spawn y
   `CELL` en `multi.launch.py`. Si cambia, tocar los tres (o que los launch lo lean
   de un sitio comun).
-- Avisos de flake8 previos en `bringup.launch.py`: I100 (orden de imports), D403 en
-  el docstring de `include()` (primera palabra en minuscula) y D401 en los de
-  `is_create()` y `gz_running()`.
 - Diagnosticar la deriva de la odometria (seccion 8).
 - RViz: un `.rviz` para cuando no hay SLAM, con Fixed Frame `odom`.
 - Nav2: `fuga_nav` (parametros en `config/nav2_params.yaml`, copia de los de
@@ -758,13 +856,11 @@ Con dos, Nav2 tarda mas en activarse (ver Pendiente).
   Falta ajustar velocidades y costmaps a las celdas de 1 m. Clientes de
   `NavigateToPose` en Python (`fuga_py_navigate_to_pose`) y C++
   (`fuga_cpp_navigate_to_pose`, N5), ver seccion 10.
-- Arbitro para varios robots: recibir los offsets de `multi.launch.py` como
-  parametro y restarlos a `/r<i>/ground_truth/pose` (seccion 11).
-- `frontier_explorer`: si su primer goal llega antes de que Nav2 este activo
-  (`Action server is inactive. Rejecting the goal`), la frontera se descarta y no
-  se reintenta; el robot se queda parado si era la unica. Pasa sobre todo con varios
-  robots. Arreglo: esperar a que Nav2 este activo o no descartar la frontera cuando
-  el goal se rechaza.
+- Carrera (seccion 12): cerrarse sola al terminar (para el benchmark de N8); en
+  RViz, ademas de los textos, los laberintos y los robots; nombres cortos de agente
+  (`wall`, `explorer`); vista en RViz de un robot con SLAM dentro de la carrera.
+- `frontier_explorer`: si Nav2 no llega a activarse nunca, reintenta el mismo goal
+  cada tick sin rendirse.
 - `base_footprint` (en el suelo, hijo de `base_link`) existe porque
   `collision_monitor` y `docking_server` de Nav2 lo usan por defecto. Sin el,
   `collision_monitor` no deja pasar ninguna velocidad a `/cmd_vel`.

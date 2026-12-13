@@ -33,8 +33,13 @@ va construyendo slam_toolbox; en rojo, las lecturas del lidar sobre los muros.*
   quepa.
 - **SLAM** (`fuga_slam`): slam_toolbox configurado para este robot y `map_iou.py`,
   que compara el mapa de SLAM con el PGM de referencia (IoU, precisión y recall).
-- **Juez** (`fuga_eval`): decide si el robot ha salido, en cuánto tiempo y con qué
-  recorrido, lo apunta en un CSV y, con SLAM, guarda el mapa y su IoU.
+- **Juez y árbitro** (`fuga_eval`): el juez decide si el robot ha salido, en cuánto
+  tiempo y con qué recorrido, lo apunta en un CSV y, con SLAM, guarda el mapa y su
+  IoU. El árbitro hace lo mismo con varios robots a la vez, da la salida y publica
+  la clasificación. Los dos son *lifecycle nodes*: configurar carga el laberinto y
+  activar empieza a juzgar.
+- **Mensajes de carrera** (`fuga_interfaces`): `RaceStatus` (estado de la carrera)
+  y `RobotResult` (estado, tiempo, recorrido y puesto de cada robot).
 - **Navegación** (`fuga_nav`): Nav2 sobre el mapa de SLAM, con parámetros ajustados
   al robot (radio y alturas del `collision_monitor`).
 - **Clientes de Nav2** (`fuga_py_navigate_to_pose` y `fuga_cpp_navigate_to_pose`):
@@ -46,7 +51,7 @@ va construyendo slam_toolbox; en rojo, las lecturas del lidar sobre los muros.*
   añade SLAM, Nav2 y la detección de AprilTags solo si el agente los usa. Se cierra
   solo cuando el juez termina, así que se puede lanzar en bucle. `multi.launch.py`
   lanza N robots, cada uno en su laberinto y en su namespace (`/r0`, `/r1`…),
-  dentro del mismo Gazebo.
+  dentro del mismo Gazebo, y `race.launch.py` los hace competir.
 
 ## Estructura
 
@@ -56,11 +61,13 @@ src/maze_gen/            paquete maze_export: maze2world + maze.launch.py
 src/fuga_description/    robot (xacro), puente, RViz, spawn.launch.py
 src/fuga_agents/         agentes (wall_follower, pledge, frontier_explorer)
 src/fuga_slam/           parámetros y launch de slam_toolbox, map_iou.py
-src/fuga_eval/           juez (librería + judge_node)
+src/fuga_eval/           juez y árbitro (librería + judge_node + arbiter_node)
+src/fuga_interfaces/     mensajes de carrera (RaceStatus, RobotResult)
 src/fuga_nav/            parámetros y launch de Nav2
 src/fuga_py_navigate_to_pose/  cliente Python de NavigateToPose
 src/fuga_cpp_navigate_to_pose/ cliente C++ de NavigateToPose
-src/fuga_bringup/        bringup.launch.py (1 robot) y multi.launch.py (N robots)
+src/fuga_bringup/        bringup.launch.py (1 robot), multi.launch.py (N robots),
+                         race.launch.py (carrera) y la vista de RViz de la carrera
 docs/                    notas de aprendizaje e imágenes
 knowledge.md             chuleta de comandos y diagnóstico
 ```
@@ -144,7 +151,7 @@ ros2 run fuga_py_navigate_to_pose navigate_to_pose
 ros2 run fuga_cpp_navigate_to_pose fuga_cpp_navigate_to_pose   # o la versión C++
 ```
 
-El explorador decide cada 500 ms de tiempo simulado (el timer usa el reloj del
+El explorador decide cada 200 ms de tiempo simulado (el timer usa el reloj del
 nodo, no el real, así que se adapta a `rtf`). Mientras Nav2 navega, comprueba que
 siga habiendo frontera cerca del objetivo (0,5 m); si ha desaparecido (el lidar ya
 ha descubierto esa zona), manda directamente el goal siguiente y Nav2 sustituye el
@@ -181,11 +188,49 @@ ros2 launch fuga_bringup multi.launch.py n:=2 namespaced:=false                 
   laberinto de otro.
 - Con `seed:=0` (por defecto) cada robot tiene un laberinto distinto; con otra
   `seed`, todos el mismo.
-- No lanza juez ni RViz: termina con Ctrl+C. La pose real (`/r<i>/ground_truth/pose`)
-  va en coordenadas del mundo: para compararla con el `meta.yaml` de cada robot hay
-  que restar su offset, que el log muestra al arrancar.
+- No lanza juez ni RViz: termina con Ctrl+C. Para competir, `race.launch.py`
+  (abajo). La pose real (`/r<i>/ground_truth/pose`) va en coordenadas del mundo:
+  para compararla con el `meta.yaml` de cada robot hay que restar su offset, que el
+  log muestra al arrancar.
+- `wait_for_start:=true`: los agentes esperan quietos hasta que el árbitro da la
+  salida.
 
 Cómo se separan los robots, en [knowledge.md](knowledge.md#11-varios-robots-multilaunchpy).
+
+## Carrera
+
+`race.launch.py` es `multi.launch.py` más el árbitro: lanza los robots, da la
+salida a todos y publica la clasificación.
+
+```bash
+ros2 launch fuga_bringup race.launch.py n:=3 seed:=7 agent:=wall_follower,pledge,frontier_explorer
+ros2 topic echo /race_status          # en otra terminal
+```
+
+- Los agentes arrancan con `wait_for_start:=true` y esperan quietos. Cuando el
+  árbitro está configurado y todos los agentes están en marcha, el launch lo activa:
+  esa es la salida.
+- Cada robot se cronometra desde que empieza a moverse. Gana el que sale antes; si
+  empatan en tiempo, el de recorrido más corto; si empatan en los dos, comparten
+  puesto. Quien no sale (`timeout` o `no_start`) no tiene puesto.
+- RViz muestra la clasificación como texto encima de cada laberinto (verde: ha
+  salido; rojo: no lo ha conseguido; blanco: en carrera). Con `headless:=true` no se
+  abre.
+- Cada carrera se graba en `<folder>/bags/race_<fecha>` (`/clock`, `/race_status`,
+  `/race_markers` y la pose real de cada robot); `bag:=false` no graba. Para verla
+  otra vez:
+
+  ```bash
+  ros2 bag play /tmp/maze_multi/bags/race_<fecha>
+  rviz2 -d $(ros2 pkg prefix fuga_bringup)/share/fuga_bringup/rviz/race.rviz
+  ```
+
+- Argumentos propios: `timeout` (600 s), `start_timeout` (60 s: el explorador no se
+  mueve hasta que Nav2 está activo) y `bag` (`true`). El resto, como en
+  `multi.launch.py`.
+- No se cierra al terminar la carrera: Ctrl+C.
+
+Detalles del árbitro y de la salida, en [knowledge.md](knowledge.md#12-carrera-racelaunchpy).
 
 ## Resultados
 
@@ -251,20 +296,23 @@ Hecho:
 - Bringup que lanza SLAM, Nav2 y AprilTags según el agente.
 - Varios robots en un Gazebo (`multi.launch.py`), cada uno en su laberinto y su
   namespace, también con SLAM y Nav2.
+- Carrera (`race.launch.py`): árbitro *lifecycle* con un juez por robot, salida
+  para todos a la vez, clasificación en `/race_status` y en RViz, y grabación con
+  rosbag2.
 
 Pendiente:
-- Árbitro para varios robots: recibir los offsets de `multi.launch.py` como
-  parámetro y restarlos a la pose real de cada robot.
-- Explorador de fronteras: si su primer goal llega antes de que Nav2 esté activo,
-  Nav2 lo rechaza y la frontera se descarta sin reintentarla. Con varios robots
-  pasa más, porque Nav2 tarda más en arrancar.
+- Carrera: vídeo de 30 s para este README y devlog de N7.
+- Carrera: cerrarse sola al terminar, para lanzarla en bucle (benchmark de N8).
+- Carrera: RViz solo muestra los textos de la clasificación, no los laberintos ni
+  los robots.
 - Explorador de fronteras: tener en cuenta el radio del robot en el BFS (ahora
   puede contar huecos por los que el robot no cabe; Nav2 falla y la frontera se
   descarta).
 - Ajustar las velocidades de Nav2 a las celdas de 1 m (siguen los valores por
   defecto: hasta 0.5 m/s). La inflación de los costmaps y la carga de MPPI ya están
   ajustadas al laberinto.
-- Tests del juez (`Judge`, `PathLength`, CSV y `meta`).
+- Tests del juez (`Judge`, `PathLength`, CSV y `meta`); la clasificación del
+  árbitro ya los tiene.
 - Diagnosticar la deriva de la odometría.
 
 ## Licencia

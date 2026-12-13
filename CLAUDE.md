@@ -37,8 +37,9 @@ src/
 ├── fuga_bringup/      N1+  launch, parámetros, mundos, RViz
 ├── fuga_agents/       N3+  wall_follower, pledge, frontier_explorer, policy_agent (N9)
 ├── fuga_py/           N4   cliente de NavigateToPose en rclpy (ament_python)
-├── fuga_interfaces/   N7   msg/RaceStatus, srv/StartRace
-└── fuga_race/         N7   árbitro y benchmark
+├── fuga_eval/         N3+  juez (1 robot) y árbitro (carrera): lifecycle nodes + rank()
+├── fuga_interfaces/   N7   msg/RaceStatus, msg/RobotResult
+└── fuga_race/         N8   benchmark
 docs/                       devlog por nivel: 00-tutorial.md, 01-laberinto.md…
 ```
 
@@ -53,7 +54,7 @@ docs/                       devlog por nivel: 00-tutorial.md, 01-laberinto.md…
 | N4 Mapear | slam_toolbox + Nav2; cliente de NavigateToPose | Falta devlog 04 |
 | N5 Fronteras | Explorador de fronteras propio | Falta devlog 05 |
 | N6 Ver la salida | Cámara + AprilTag en la salida; detector propio | Falta devlog 06 |
-| N7 Carrera | Varios robots, árbitro y clasificación | **Siguiente** |
+| N7 Carrera | Varios robots, árbitro y clasificación | Faltan vídeo, devlog 07 y probar la carrera de 3 en RViz |
 | N8 Benchmark | Lote de carreras → CSV y gráficas; CI | Pendiente |
 | N9 Agente que aprende | Política RL desplegada como nodo C++ con ONNX Runtime | Pendiente |
 | N10 Modo mazmorra | Enemigos con vida, ataque y armadura | Pendiente |
@@ -70,15 +71,17 @@ Mantén esta tabla al día cuando te diga que he cerrado algo.
 
 ## Lo que queda
 
-### N7 · Carrera (siguiente)
+### N7 · Carrera
 
-Objetivo: `ros2 launch fuga_bringup race.launch.py agents:=wall,pledge,explorer seed:=7` lanza una carrera y publica la clasificación.
+Objetivo: `ros2 launch fuga_bringup race.launch.py n:=3 agent:=wall_follower,pledge,frontier_explorer seed:=7` lanza una carrera y publica la clasificación.
 
-1. Un clon del laberinto por robot, desplazados en el mundo: misma prueba y sin choques.
-2. Un namespace por robot (`/r1`, `/r2`…) con su bridge, `robot_state_publisher`, TF y agente.
-3. `fuga_interfaces`: `msg/RaceStatus` y `srv/StartRace`.
-4. Árbitro como lifecycle node: configurar carga `meta.yaml`, activar da la salida y detecta llegadas con la pose real de Gazebo. Es el único que conoce la salida.
-5. `rosbag2` graba cada carrera; clasificación en RViz con un `MarkerArray` de texto. N robots con `OpaqueFunction` en el launch.
+Hecho (detalles en `knowledge.md`, secciones 11 y 12):
+
+1. Un clon del laberinto por robot, desplazados en el mundo (`multi.launch.py`).
+2. Un namespace por robot (`/r0`, `/r1`…) con su bridge, `robot_state_publisher`, TF y agente.
+3. `fuga_interfaces`: `msg/RaceStatus` y `msg/RobotResult`. Sin `srv/StartRace`: la salida es activar el árbitro.
+4. Árbitro (`arbiter_node`, en `fuga_eval`) como lifecycle node: configurar carga cada `meta.yaml`, activar da la salida y detecta llegadas con la pose real de Gazebo menos el offset. Los agentes esperan la salida (`wait_for_start`, en `FugaAgent`).
+5. `rosbag2` graba cada carrera; clasificación en RViz con un `MarkerArray` de texto.
 
 Hecho cuando: carrera de 3 agentes con clasificación en RViz, bag grabado y reproducido, gtest del árbitro (llegada, orden por tiempo, empates), vídeo de 30 s en el README.
 
