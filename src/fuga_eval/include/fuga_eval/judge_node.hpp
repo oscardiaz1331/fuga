@@ -1,16 +1,21 @@
 #pragma once
 
+#include <memory>
+#include <rclcpp/rclcpp.hpp>
+#include <rclcpp_lifecycle/lifecycle_node.hpp>
+#include <string>
+
 #include "fuga_eval/judge.hpp"
 #include "fuga_eval/meta.hpp"
 #include "geometry_msgs/msg/pose_stamped.hpp"
-#include <memory>
-#include <rclcpp/rclcpp.hpp>
-#include <string>
 
 namespace fuga_eval
 {
 
-class JudgeNode : public rclcpp::Node {
+using CallbackReturn = rclcpp_lifecycle::node_interfaces::LifecycleNodeInterface::CallbackReturn;
+
+class JudgeNode : public rclcpp_lifecycle::LifecycleNode
+{
 public:
   JudgeNode();
 
@@ -23,13 +28,17 @@ private:
   std::string map_dir_;
   double iou_tolerance_ = 0.0;
 
-  rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr
-    subscription_;
+  rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr subscription_;
 
   void callback(const geometry_msgs::msg::PoseStamped & msg);
   // map_saver_cli + map_iou.py. Bloquea unos segundos; no lanza excepciones
   void capture_map(const std::string & name);
   std::string run_and_read(const std::string & command, bool & ok);
+
+  CallbackReturn on_configure(const rclcpp_lifecycle::State & previous_state) override;
+  CallbackReturn on_activate(const rclcpp_lifecycle::State & previous_state) override;
+  CallbackReturn on_deactivate(const rclcpp_lifecycle::State & previous_state) override;
+  CallbackReturn on_cleanup(const rclcpp_lifecycle::State & previous_state) override;
 };
 
-} // namespace fuga_eval
+}  // namespace fuga_eval

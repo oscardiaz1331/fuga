@@ -12,6 +12,7 @@
   <depend>rclcpp</depend>
   <depend>yaml-cpp</depend>
   <depend>geometry_msgs</depend>
+  <depend>rclcpp_lifecycle</depend>
   <!-- Al terminar, guarda el mapa (map_saver_cli) y lo compara (map_iou.py) -->
   <exec_depend>nav2_map_server</exec_depend>
   <exec_depend>fuga_slam</exec_depend>

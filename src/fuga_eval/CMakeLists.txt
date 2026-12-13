@@ -14,6 +14,7 @@ find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(yaml-cpp REQUIRED)
+find_package(rclcpp_lifecycle REQUIRED)
 
 # Logica del juez sin ROS (maquina de estados, meta.yaml, CSV), separada del
 # nodo para poder probarla con gtest sin lanzar nada
@@ -29,7 +30,7 @@ target_link_libraries(fuga_eval_lib PUBLIC yaml-cpp::yaml-cpp)
 
 # Nodo ROS del juez: envuelve fuga_eval_lib
 add_executable(judge_node src/judge_node.cpp)
-target_link_libraries(judge_node PRIVATE fuga_eval_lib rclcpp::rclcpp geometry_msgs::geometry_msgs)
+target_link_libraries(judge_node PRIVATE fuga_eval_lib rclcpp::rclcpp geometry_msgs::geometry_msgs rclcpp_lifecycle::rclcpp_lifecycle)
 
 install(TARGETS judge_node RUNTIME DESTINATION lib/${PROJECT_NAME})
 
