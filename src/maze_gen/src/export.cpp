@@ -187,6 +187,10 @@ void maze_gen::MazeExporter::write_sdf(
     "<render_engine>ogre2</render_engine></plugin>\n"
     "<plugin filename=\"gz-sim-imu-system\" "
     "name=\"gz::sim::systems::Imu\"/>\n"
+    // Luz ambiente alta (por defecto ~0.4): con un solo sol, la cara de los
+    // tags que mira hacia dentro queda en sombra en las salidas de algunos
+    // muros, su margen blanco sale gris y los detectores no encuentran el tag
+    "<scene><ambient>0.8 0.8 0.8 1</ambient></scene>\n"
     "<light type=\"directional\" name=\"sun\"><pose>0 0 10 0 0 0</pose>"
     "<direction>-0.5 0.1 -0.9</direction><diffuse>1 1 1 "
     "1</diffuse></light>\n";
