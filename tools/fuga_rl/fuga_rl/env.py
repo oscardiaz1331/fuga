@@ -22,7 +22,9 @@ ACTIONS = np.array([[0.30, 0.0],    # straight
                     [0.0, 1.5],     # turn left in place
                     [0.0, -1.5]],   # turn right in place
                    dtype=np.float32)
-OBS_SIZE = N_RAYS + 2  # rays / MAX_RANGE, then sin and cos of the yaw relative to the start
+# rays / MAX_RANGE, sin and cos of the yaw relative to the start, then the Tremaux marks
+# of the current cell: front, left, back, right
+OBS_SIZE = N_RAYS + 2 + 4
 
 # ---- Simulation only ----
 ROBOT_RADIUS = 0.15  # Circle around the 0.25 x 0.16 m body (Nav2 uses 0.16)
@@ -30,6 +32,44 @@ EXIT_MARGIN = 0.2    # As the judge: out when this far past the outer wall axis
 PAD = 1.5            # Free metres around the maze so the robot can drive out of the door
 RAY_STEP = 0.02      # m between samples along a ray (error of a reading <= this)
 CELL_BONUS = 0.5
+STUCK_PENALTY = 0.3     # Wanted to drive but moved less than half of it: wedged on a wall
+SAFE_DISTANCE = 0.25    # m to the nearest wall; the corridor centre has >= 0.35
+PROXIMITY_WEIGHT = 1.0  # Penalty per metre closer than SAFE_DISTANCE
+
+
+class TremauxMarks:
+    """How many times the robot crossed each side of each cell (Tremaux's marks).
+
+    Memory handed to the policy instead of learnt: corridors carry no decision, the
+    junctions do, and "which ways out of here did I already take" is what Tremaux's
+    algorithm needs. Cells come from the position relative to the start cell centre,
+    rounded to whole cells: what policy_agent gets from /odom, without the map (the robot
+    spawns at yaw 0, so the odom axes are the maze axes). Mirrored in C++ in
+    fuga_agents/policy_observation; keep both in step.
+    shortcut: no odometry drift is simulated, add it to Randomization if it hurts in Gazebo.
+    """
+
+    SIDES = ((1, 0), (0, 1), (-1, 0), (0, -1))  # East, north, west, south
+
+    def __init__(self, cell_size):
+        self.cell_size = cell_size
+        self.counts = {}
+        self.cell = (0, 0)
+
+    def update(self, x, y):
+        """x, y: m from the start cell centre. Crossing a side marks it on both cells."""
+        cell = (math.floor(x / self.cell_size + 0.5), math.floor(y / self.cell_size + 0.5))
+        step = (cell[0] - self.cell[0], cell[1] - self.cell[1])
+        if step in self.SIDES:  # Anything else (no move, a jump) leaves no mark
+            side = self.SIDES.index(step)
+            for key in ((self.cell, side), (cell, (side + 2) % 4)):
+                self.counts[key] = self.counts.get(key, 0) + 1
+        self.cell = cell
+
+    def features(self, yaw):
+        """Marks of the current cell's sides front, left, back, right: 0, 0.5 or 1 (2+)."""
+        front = math.floor(yaw / (math.pi / 2) + 0.5) % 4
+        return [min(self.counts.get((self.cell, (front + k) % 4), 0), 2) / 2 for k in range(4)]
 
 
 def ray_angles():
@@ -74,6 +114,9 @@ class FugaMazeEnv(gym.Env):
     +10 plus CELL_BONUS for every cell not visited: leaving never pays less than
     exploring on, so it does not learn to dodge the door to collect cells.
     With -0.2 per bump and +0.1 per cell it learnt to turn in place forever.
+    Also -STUCK_PENALTY when it drives but barely moves (wedged: in Gazebo the
+    box-shaped body jams where this circle slides) and a penalty for driving
+    closer than SAFE_DISTANCE to a wall, so it keeps to the corridor centre.
     """
 
     metadata = {'render_modes': ['rgb_array']}
@@ -114,6 +157,8 @@ class FugaMazeEnv(gym.Env):
         self.path_length = 0.0
         self.max_steps = 200 + 60 * m.width * m.height
         self.visited = {self._cell()}
+        self.marks = TremauxMarks(m.cell)
+        self.marks.update(self.x - x, self.y - y)
         self.trajectory = [(self.x, self.y)]
         return self._observation(), {}
 
@@ -138,12 +183,20 @@ class FugaMazeEnv(gym.Env):
             x, y = ((x, self.y) if not self._is_blocked(x, self.y)
                     else (self.x, y) if not self._is_blocked(self.x, y)
                     else (self.x, self.y))
-        self.path_length += math.hypot(x - self.x, y - self.y)
+        moved = math.hypot(x - self.x, y - self.y)
+        self.path_length += moved
         self.x, self.y = x, y
         self.steps += 1
         self.trajectory.append((self.x, self.y))
+        self.marks.update(self.x - self.maze.start[0], self.y - self.maze.start[1])
 
         reward = -0.01 - (0.05 if bumped else 0.0)
+        if v > 0 and moved < 0.5 * v * DT:
+            reward -= STUCK_PENALTY
+        # A penalty near walls, not a reward at the centre: a positive per-step term
+        # could pay more than leaving (the policy would farm a long corridor)
+        rays = self.scan()  # Noise free: the reward may use what the policy cannot see
+        reward -= PROXIMITY_WEIGHT * max(0.0, SAFE_DISTANCE - float(rays.min()))
         cell = self._cell()
         if cell is not None and cell not in self.visited:
             self.visited.add(cell)
@@ -159,7 +212,7 @@ class FugaMazeEnv(gym.Env):
             info = {'is_success': terminated, 'time': self.steps * DT,
                     'path_length': self.path_length, 'shortest_path': m.shortest_path,
                     'coverage': len(self.visited - {None}) / (m.width * m.height)}
-        return self._observation(), reward, terminated, truncated, info
+        return self._observation(rays), reward, terminated, truncated, info
 
     def render(self):
         """Top view as an RGB array: walls black, path blue, robot red."""
@@ -209,12 +262,13 @@ class FugaMazeEnv(gym.Env):
         first = hit.argmax(axis=1)
         return np.where(hit.any(axis=1), self._ts[first], MAX_RANGE)
 
-    def _observation(self):
-        rays = self.scan()
+    def _observation(self, rays=None):
+        rays = self.scan() if rays is None else rays.copy()
         if self._noise:
             rays = rays + self.np_random.normal(0, self._noise, N_RAYS)
         if self.rand.ray_dropout:
             rays[self.np_random.random(N_RAYS) < self.rand.ray_dropout] = MAX_RANGE
         rel_yaw = self.yaw - self.start_yaw
         return np.concatenate([np.clip(rays, 0.0, MAX_RANGE) / MAX_RANGE,
-                               [math.sin(rel_yaw), math.cos(rel_yaw)]]).astype(np.float32)
+                               [math.sin(rel_yaw), math.cos(rel_yaw)],
+                               self.marks.features(self.yaw)]).astype(np.float32)

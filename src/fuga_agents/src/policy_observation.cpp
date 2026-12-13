@@ -2,11 +2,45 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace fuga_agents::policy
 {
+namespace
+{
+constexpr std::array<std::pair<long, long>, 4> kSides{{{1, 0}, {0, 1}, {-1, 0}, {0, -1}}};
+}  // namespace
+
+void TremauxMarks::update(double x, double y)
+{
+  const Cell cell{
+    static_cast<long>(std::floor(x / cell_size_ + 0.5)),
+    static_cast<long>(std::floor(y / cell_size_ + 0.5))};
+  const Cell step{cell.first - cell_.first, cell.second - cell_.second};
+  for (int side = 0; side < 4; ++side) {
+    if (step == kSides[side]) {
+      ++counts_[{cell_, side}];
+      ++counts_[{cell, (side + 2) % 4}];
+    }
+  }
+  cell_ = cell;
+}
+
+Marks TremauxMarks::features(double yaw) const
+{
+  const auto front = static_cast<long>(std::floor(yaw / (M_PI / 2.0) + 0.5));
+  Marks marks{};
+  for (int k = 0; k < 4; ++k) {
+    const int side = static_cast<int>(((front + k) % 4 + 4) % 4);  // Python's % is never < 0
+    const auto it = counts_.find({cell_, side});
+    marks[k] = it == counts_.end() ? 0.0f : std::min(it->second, 2) / 2.0f;
+  }
+  return marks;
+}
+
 Observation make_observation(
-  std::span<const float> ranges, float angle_min, float angle_increment, float relative_yaw)
+  std::span<const float> ranges, float angle_min, float angle_increment, float relative_yaw,
+  const Marks & marks)
 {
   Observation obs{};
   const auto n = static_cast<long>(ranges.size());
@@ -26,11 +60,23 @@ Observation make_observation(
   }
   obs[kRays] = std::sin(relative_yaw);
   obs[kRays + 1] = std::cos(relative_yaw);
+  std::copy(marks.begin(), marks.end(), obs.begin() + kRays + 2);
   return obs;
 }
 
 int argmax(std::span<const float> values)
 {
   return static_cast<int>(std::max_element(values.begin(), values.end()) - values.begin());
+}
+
+int sample(std::span<const float> logits, std::mt19937 & rng)
+{
+  // discrete_distribution normalizes the weights; subtracting the max avoids overflow
+  const float top = *std::max_element(logits.begin(), logits.end());
+  std::vector<double> weights;
+  for (const float logit : logits) {
+    weights.push_back(std::exp(logit - top));
+  }
+  return std::discrete_distribution<int>(weights.begin(), weights.end())(rng);
 }
 }  // namespace fuga_agents::policy

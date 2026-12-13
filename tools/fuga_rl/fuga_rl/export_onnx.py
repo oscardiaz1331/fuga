@@ -21,8 +21,8 @@ from torch import nn
 from fuga_rl.env import ACTIONS, NO_RANDOMIZATION, OBS_SIZE, FugaMazeEnv
 from fuga_rl.maze import load_pool
 
-MODELS_DIR = os.path.normpath(os.path.join(os.path.dirname(__file__), '..', '..', '..',
-                                          'src', 'fuga_agents', 'models'))
+MODELS_DIR = os.path.normpath(os.path.join(
+    os.path.dirname(__file__), '..', '..', '..', 'src', 'fuga_agents', 'models'))
 
 
 class PolicyStep(nn.Module):
@@ -48,21 +48,25 @@ class PolicyStep(nn.Module):
 
 
 def rollout(step, mazes, n_steps):
-    """Observations of a real episode driven by the exported module, and its logits."""
+    """Poses, observations and logits of a real episode driven by the exported module.
+
+    Pose: x, y from the start cell centre and the yaw, what policy_agent reads on /odom.
+    """
     env = FugaMazeEnv(mazes, NO_RANDOMIZATION)
     obs, _ = env.reset(seed=0, options={'maze_index': 0})
     hidden = step.lstm.hidden_size
     h = c = torch.zeros(1, 1, hidden)
-    observations, logits_seq = [], []
+    poses, observations, logits_seq = [], [], []
     with torch.no_grad():
         for _ in range(n_steps):
             logits, h, c = step(torch.as_tensor(obs).unsqueeze(0), h, c)
+            poses.append((env.x - env.maze.start[0], env.y - env.maze.start[1], env.yaw))
             observations.append(obs)
             logits_seq.append(logits[0].numpy())
             obs, _, terminated, truncated, _ = env.step(int(logits.argmax()))
             if terminated or truncated:
                 break
-    return np.array(observations), np.array(logits_seq)
+    return np.array(poses), np.array(observations), np.array(logits_seq)
 
 
 def onnx_logits(path, observations, hidden):
@@ -85,16 +89,19 @@ def export(model_path, onnx_path, parity_path, mazes, n_steps=200):
     torch.onnx.export(step, example, onnx_path, input_names=['obs', 'h', 'c'],
                       output_names=['logits', 'h_out', 'c_out'], dynamo=False)
 
-    observations, expected = rollout(step, mazes, n_steps)
+    poses, observations, expected = rollout(step, mazes, n_steps)
     got = onnx_logits(onnx_path, observations, hidden)
     error = float(np.abs(got - expected).max())
     assert error < 1e-4, 'ONNX Runtime differs from PyTorch by %g' % error
 
-    # Plain text so the C++ test needs no parser: a header, then obs and logits per step
+    # Plain text so the C++ test needs no parser: a header, then pose, obs and logits per
+    # step. The pose lets the C++ test rebuild the yaw and Tremaux part of each obs
     with open(parity_path, 'w') as f:
-        f.write('# obs_size hidden n_actions steps, then per step: obs, expected logits\n')
+        f.write('# obs_size hidden n_actions steps, then per step: pose (x y yaw), obs,'
+                ' expected logits\n')
         f.write('%d %d %d %d\n' % (OBS_SIZE, hidden, len(ACTIONS), len(observations)))
-        for obs, logits in zip(observations, expected):
+        for pose, obs, logits in zip(poses, observations, expected):
+            f.write(' '.join('%.9g' % v for v in pose) + '\n')
             f.write(' '.join('%.9g' % v for v in obs) + '\n')
             f.write(' '.join('%.9g' % v for v in logits) + '\n')
     return error, len(observations)

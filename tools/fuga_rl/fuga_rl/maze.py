@@ -101,16 +101,19 @@ def generate_pool(folder, seeds, sizes=(3, 4, 5, 6, 7), difficulties=(10, 7, 5, 
 
 def main():
     import argparse
-    parser = argparse.ArgumentParser(description='Generate the train and test maze pools')
+    parser = argparse.ArgumentParser(description='Generate the train, validation and test pools')
     parser.add_argument('--out', default='mazes')
     parser.add_argument('--train', type=int, default=400, help='train seeds 1000..')
+    parser.add_argument('--val', type=int, default=100,
+                        help='validation seeds 2000.. (pick a checkpoint without peeking at test)')
     parser.add_argument('--test', type=int, default=100, help='test seeds 1..')
     args = parser.parse_args()
-    generate_pool(os.path.join(args.out, 'train'), range(1000, 1000 + args.train))
-    generate_pool(os.path.join(args.out, 'test'), range(1, 1 + args.test))
-    print('train: %d, test: %d mazes in %s' % (
-        len(os.listdir(os.path.join(args.out, 'train'))),
-        len(os.listdir(os.path.join(args.out, 'test'))), args.out))
+    pools = {'train': range(1000, 1000 + args.train), 'val': range(2000, 2000 + args.val),
+             'test': range(1, 1 + args.test)}
+    for name, seeds in pools.items():
+        folder = os.path.join(args.out, name)
+        generate_pool(folder, seeds)  # Skips the mazes already there: resumes and grows
+        print('%s: %d mazes in %s' % (name, len(os.listdir(folder)), folder))
 
 
 if __name__ == '__main__':

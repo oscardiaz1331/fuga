@@ -3,7 +3,8 @@ import math
 import numpy as np
 import pytest
 from fuga_rl.env import (ACTIONS, MAX_RANGE, N_RAYS, NO_RANDOMIZATION, OBS_SIZE,
-                         ROBOT_RADIUS, FugaMazeEnv, ray_angles)
+                         ROBOT_RADIUS, STUCK_PENALTY, FugaMazeEnv, TremauxMarks,
+                         ray_angles)
 from fuga_rl.maze import Maze
 
 RES = 0.05
@@ -60,6 +61,25 @@ def test_bumping_a_wall_does_not_move_and_is_penalized():
     assert min(rewards) < -0.05
 
 
+def test_driving_into_a_wall_costs_more_than_turning_away():
+    env = make_env()
+    env.x, env.yaw = 0.21, math.pi  # Touching the west wall (surface x = 0.05), facing it
+    wedged = env.step(0)[1]
+    turning = env.step(3)[1]
+    assert wedged < -STUCK_PENALTY < turning
+
+
+def test_the_corridor_centre_costs_least():
+    env = make_env()
+    centre = env.step(3)[1]  # Turning in place at the centre: only the step cost
+    env.y = 0.28             # 0.23 m from the south wall surface (y = 0.05)
+    near = env.step(3)[1]
+    env.y = 0.22
+    nearer = env.step(3)[1]
+    assert centre == pytest.approx(-0.01)
+    assert nearer < near < centre
+
+
 def test_driving_out_ends_with_success():
     env = make_env()
     total, info, steps = 0.0, {}, 0
@@ -99,8 +119,8 @@ def test_yaw_observation_is_relative_to_the_start():
     env = make_env()
     for _ in range(10):  # 1.5 rad/s for 1 s
         obs = env.step(3)[0]
-    assert obs[-2] == pytest.approx(math.sin(1.5), abs=1e-5)
-    assert obs[-1] == pytest.approx(math.cos(1.5), abs=1e-5)
+    assert obs[N_RAYS] == pytest.approx(math.sin(1.5), abs=1e-5)
+    assert obs[N_RAYS + 1] == pytest.approx(math.cos(1.5), abs=1e-5)
 
 
 def test_randomization_keeps_the_observation_valid():
@@ -109,3 +129,30 @@ def test_randomization_keeps_the_observation_valid():
     for _ in range(50):
         obs = env.step(env.action_space.sample())[0]
         assert env.observation_space.contains(obs)
+
+
+def test_tremaux_marks_both_sides_of_a_crossing():
+    marks = TremauxMarks(1.0)
+    marks.update(0.2, 0.0)        # Still the start cell: no mark
+    assert marks.features(0.0) == [0, 0, 0, 0]
+    marks.update(0.6, 0.0)        # Into the cell to the east
+    assert marks.features(0.0) == [0, 0, 0.5, 0]          # Facing east: came from behind
+    assert marks.features(math.pi) == [0.5, 0, 0, 0]      # Turned back: in front
+    assert marks.features(math.pi / 2) == [0, 0.5, 0, 0]  # Facing north: on the left
+    marks.update(0.4, 0.0)        # Back west: the start cell's east side, twice
+    marks.update(1.2, 0.1)        # East again: 3 crossings saturate at 1
+    marks.update(0.0, 0.0)
+    assert marks.features(0.0) == [1, 0, 0, 0]
+
+
+def test_tremaux_marks_ignore_jumps():
+    marks = TremauxMarks(1.0)
+    marks.update(1.0, 1.0)  # Diagonal: not a side of the cell
+    assert marks.counts == {} and marks.cell == (1, 1)
+
+
+def test_observation_carries_the_marks():
+    env = make_env()  # Start cell (0, 0) of the corridor, looking east
+    for _ in range(30):
+        obs = env.step(0)[0]  # 0.9 m east: into the next cell
+    assert list(obs[-4:]) == [0, 0, 0.5, 0]

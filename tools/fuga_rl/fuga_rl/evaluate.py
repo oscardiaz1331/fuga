@@ -7,14 +7,18 @@ import statistics
 
 import numpy as np
 from sb3_contrib import RecurrentPPO
+from stable_baselines3 import PPO
 
+from fuga_rl.attention import windowed
 from fuga_rl.env import NO_RANDOMIZATION, FugaMazeEnv
 from fuga_rl.maze import load_pool
 
 
-def run_episodes(model, mazes, randomization=NO_RANDOMIZATION, seed=0):
-    """One deterministic episode per maze; returns the final info of each."""
+def run_episodes(model, mazes, randomization=NO_RANDOMIZATION, seed=0, deterministic=True,
+                 wrap=None):
+    """One episode per maze; returns the final info of each. wrap: as in training."""
     env = FugaMazeEnv(mazes, randomization)
+    env = wrap(env) if wrap else env
     results = []
     for i, maze in enumerate(mazes):
         obs, _ = env.reset(seed=seed + i, options={'maze_index': i})
@@ -22,7 +26,7 @@ def run_episodes(model, mazes, randomization=NO_RANDOMIZATION, seed=0):
         done = False
         while not done:
             action, state = model.predict(obs, state=state, episode_start=start,
-                                          deterministic=True)
+                                          deterministic=deterministic)
             start = np.zeros((1,), bool)
             obs, _, terminated, truncated, info = env.step(int(action))
             done = terminated or truncated
@@ -45,13 +49,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('model')
     parser.add_argument('--mazes', default='mazes/test')
+    parser.add_argument('--attention', action='store_true', help='v4 model (train --attention)')
+    parser.add_argument('--stochastic', action='store_true',
+                        help='sample actions as in training instead of the argmax')
     parser.add_argument('--randomized', action='store_true',
                         help='with the training noise (rays, walls, slip)')
     args = parser.parse_args()
 
-    model = RecurrentPPO.load(args.model, device='cpu')
+    if args.attention:
+        model, wrap = PPO.load(args.model, device='cpu'), windowed
+    else:
+        model, wrap = RecurrentPPO.load(args.model, device='cpu'), None
     mazes = load_pool(args.mazes)
-    results = run_episodes(model, mazes, None if args.randomized else NO_RANDOMIZATION)
+    results = run_episodes(model, mazes, None if args.randomized else NO_RANDOMIZATION,
+                           deterministic=not args.stochastic, wrap=wrap)
     print('| Dificultad | Laberintos | Exito | Tiempo (s) | Recorrido / optimo | Celdas |')
     print('| --- | --- | --- | --- | --- | --- |')
     groups = sorted({r['difficulty'] for r in results}, reverse=True) + ['todas']
