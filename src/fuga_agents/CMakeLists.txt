@@ -20,6 +20,7 @@ find_package(nav_msgs REQUIRED)
 find_package(fuga_cpp_navigate_to_pose REQUIRED)
 find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
+find_package(fuga_interfaces REQUIRED)
 
 # Deteccion de fronteras: sin dependencias de ROS, en su propia libreria para poder testearla
 add_library(fuga_frontiers STATIC src/frontiers.cpp)
@@ -41,7 +42,8 @@ target_link_libraries(fuga_agents PUBLIC
   fuga_cpp_navigate_to_pose::navigate_to_pose
   fuga_frontiers
   tf2::tf2
-  tf2_ros::tf2_ros)
+  tf2_ros::tf2_ros
+  ${fuga_interfaces_TARGETS})
 
 install(TARGETS fuga_agents RUNTIME DESTINATION lib/${PROJECT_NAME})
 

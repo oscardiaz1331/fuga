@@ -16,6 +16,7 @@
   <depend>fuga_cpp_navigate_to_pose</depend>
   <depend>tf2</depend>
   <depend>tf2_ros</depend>
+  <depend>fuga_interfaces</depend>
 
   <test_depend>ament_cmake_gtest</test_depend>
   <test_depend>ament_lint_auto</test_depend>

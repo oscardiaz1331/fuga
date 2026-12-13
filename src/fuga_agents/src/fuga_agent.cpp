@@ -16,6 +16,19 @@ FugaAgent::FugaAgent(const std::string & name)
   tf_exit_listener_(std::make_unique<tf2_ros::TransformListener>(*tf_exit_buffer_)),
   cmd_exit_vel_(this->create_publisher<geometry_msgs::msg::Twist>("cmd_vel", 10))
 {
+  started_ = !declare_parameter("wait_for_start", false);
+  if (started_) {return;}
+  using fuga_interfaces::msg::RaceStatus;
+  // Absolute: agents live in /r<i>, the arbiter in the root namespace.
+  // transient_local: an agent that starts after the start still gets it
+  race_status_ = create_subscription<RaceStatus>(
+    "/race_status", rclcpp::QoS(1).transient_local(), [this](const RaceStatus & msg) {
+      if (!started_ && msg.state == RaceStatus::RUNNING) {
+        started_ = true;
+        RCLCPP_INFO(get_logger(), "Salida!");
+      }
+    });
+  RCLCPP_INFO(get_logger(), "Esperando la salida en /race_status");
 }
 
 std::optional<tf2::Transform> FugaAgent::lookup(const std::string & frame, double max_age) const
@@ -42,6 +55,7 @@ std::optional<tf2::Transform> FugaAgent::check_exit_tag_transform() const
 
 void FugaAgent::step()
 {
+  if (!started_) {return;}
   if (!is_going_to_exit_) {
     const auto tag = check_exit_tag_transform();
     if (tag) {is_going_to_exit_ = start_exit(*tag);}

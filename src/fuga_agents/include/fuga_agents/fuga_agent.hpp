@@ -1,5 +1,6 @@
 #pragma once
 
+#include <fuga_interfaces/msg/race_status.hpp>
 #include <geometry_msgs/msg/twist.hpp>
 #include <optional>
 #include <string>
@@ -16,6 +17,8 @@ namespace fuga_agents
 // Base de todos los agentes. Los hijos llaman a step() en su bucle (callback o timer)
 // e implementan do_step(). Si se ve el tag de una salida cerca, step() deja de llamar
 // a do_step() y lleva el robot a través del hueco.
+// Con wait_for_start:=true, step() no hace nada hasta que el árbitro da la salida
+// (/race_status en RUNNING): el robot espera quieto aunque el resto ya esté en marcha.
 class FugaAgent : public rclcpp::Node
 {
 protected:
@@ -51,6 +54,9 @@ private:
   std::unique_ptr<tf2_ros::Buffer> tf_exit_buffer_;
   std::unique_ptr<tf2_ros::TransformListener> tf_exit_listener_;
   rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr cmd_exit_vel_;
+  rclcpp::Subscription<fuga_interfaces::msg::RaceStatus>::SharedPtr race_status_;
+
+  bool started_ = true;  // Once true it stays true, even when the race finishes
 
   bool is_going_to_exit_ = false;
   std::vector<tf2::Vector3> exit_waypoints_;  // en odom; vacío al terminar

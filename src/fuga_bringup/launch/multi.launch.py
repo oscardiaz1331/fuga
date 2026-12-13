@@ -54,6 +54,16 @@ def compute_offsets(n, width, gap):
     return [(i * spacing, 0.0) for i in range(n)]
 
 
+def parse_agents(text, n):
+    """Agente de cada robot: 'pledge' (el mismo para todos) o 'a,b,c' (uno cada uno)."""
+    agents = [a.strip() for a in text.split(',')]
+    if len(agents) == 1:
+        agents *= n
+    if len(agents) != n:
+        raise RuntimeError('agent tiene %d agentes y n es %d' % (len(agents), n))
+    return agents
+
+
 def generate_maze(folder, maze, seed):
     """Ejecuta maze2world (genera maze.sdf, meta.yaml...) y espera a que acabe."""
     exe = os.path.join(get_package_prefix('maze_export'), 'lib', 'maze_export',
@@ -133,6 +143,10 @@ def generate_launch_description():
                         'por comas: wall_follower,pledge,none'),
         DeclareLaunchArgument('headless', default_value='false'),
         DeclareLaunchArgument(
+            'wait_for_start', default_value='false',
+            description='true: los agentes esperan quietos a que el arbitro '
+                        'de la salida (/race_status en RUNNING)'),
+        DeclareLaunchArgument(
             'namespaced', default_value='true',
             description='false para el experimento: todos los nodos en el '
                         'namespace raiz, sin remapear /tf'),
@@ -160,11 +174,7 @@ def generate_launch_description():
         n = int(arg('n'))
         if n < 1:
             raise RuntimeError('n tiene que ser >= 1')
-        agents = [a.strip() for a in arg('agent').split(',')]
-        if len(agents) == 1:
-            agents *= n
-        if len(agents) != n:
-            raise RuntimeError('agent tiene %d agentes y n es %d' % (len(agents), n))
+        agents = parse_agents(arg('agent'), n)
         # Antes de generar nada: asi un agente mal escrito falla al momento
         stacks = [common.resolve_stacks(a, context) for a in agents]
 
@@ -255,7 +265,8 @@ def generate_launch_description():
                     package='fuga_agents', executable='fuga_agents',
                     arguments=[agent],
                     parameters=[{'use_sim_time': True,
-                                 'require_exit_tag': 'apriltag' in robot_stacks}],
+                                 'require_exit_tag': 'apriltag' in robot_stacks,
+                                 'wait_for_start': flag('wait_for_start')}],
                     output='screen'))
             if not after_spawn:
                 continue
