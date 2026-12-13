@@ -1,0 +1,12 @@
+build/
+install/
+log/
+src/build/
+src/install/
+src/log/
+.git/
+.vscode/
+.cache/
+**/__pycache__/
+tools/fuga_rl/.venv/
+docs/

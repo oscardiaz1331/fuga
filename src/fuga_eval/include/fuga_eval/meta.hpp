@@ -16,6 +16,7 @@ struct Meta
   std::optional<int> difficulty;     // Idem
   int width = 0;                     // celdas
   int height = 0;                    // celdas
+  double cell = 1.0;                 // m por celda (opcional, 1 si falta)
   Bounds bounds;
   // Camino mas corto hasta una salida (m). Vacio si no se llega a ninguna
   std::optional<double> shortest_path;

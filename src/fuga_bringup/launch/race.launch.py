@@ -5,14 +5,17 @@ Ejemplos:
       agent:=wall_follower,pledge,frontier_explorer
   ros2 topic echo /race_status
 
-Acepta los mismos argumentos que multi.launch.py, mas timeout, start_timeout
-y bag. Abre RViz con la clasificacion (salvo headless:=true) y graba la
-carrera en <folder>/bags/race_<fecha> (salvo bag:=false). Para verla otra vez:
+Acepta los mismos argumentos que multi.launch.py, mas timeout, start_timeout,
+bag, results y exit_on_finish. Abre RViz con la clasificacion (salvo
+headless:=true) y graba la carrera en <folder>/bags/race_<fecha> (salvo
+bag:=false). Con results:=<csv> el arbitro anade una fila por robot. Para verla
+otra vez:
   ros2 bag play /tmp/maze_multi/bags/race_<fecha>
   rviz2 -d $(ros2 pkg prefix fuga_bringup)/share/fuga_bringup/rviz/race.rviz
 Los agentes esperan quietos (wait_for_start) hasta que el arbitro se activa,
 y se activa cuando todos los agentes estan en marcha: asi salen todos a la vez.
-La carrera no cierra el launch al terminar: Ctrl+C.
+Al terminar la carrera sigue abierto (Ctrl+C), salvo con exit_on_finish:=true:
+entonces el arbitro sale y el launch se cierra (benchmark.py lo usa).
 """
 import importlib.util
 import os
@@ -75,6 +78,8 @@ def generate_launch_description():
                 'offsets_y': [float(y) for _, y in offsets],
                 'timeout': float(arg('timeout')),
                 'start_timeout': float(arg('start_timeout')),
+                'results_file': arg('results'),
+                'exit_when_finished': arg('exit_on_finish').lower() == 'true',
             }],
             output='screen')
 
@@ -155,6 +160,12 @@ def generate_launch_description():
                               description='s desde que cada robot empieza a moverse'),
         DeclareLaunchArgument('bag', default_value='true',
                               description='Grabar la carrera con rosbag2'),
+        DeclareLaunchArgument('results', default_value='',
+                              description='CSV donde el arbitro anade una fila por '
+                                          'robot al terminar ("" = no escribir)'),
+        DeclareLaunchArgument('exit_on_finish', default_value='false',
+                              description='true: cerrar todo al terminar la carrera '
+                                          '(para lanzar carreras en bucle)'),
         # El explorador no se mueve hasta que Nav2 esta activo, y eso tarda
         DeclareLaunchArgument('start_timeout', default_value='60.0',
                               description='s que tiene cada robot para empezar a moverse'),

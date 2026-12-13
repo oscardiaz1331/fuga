@@ -48,6 +48,7 @@ fuga_eval::Meta from_node(const YAML::Node & root)
   meta.bounds = {bounds[0].as<double>(), bounds[1].as<double>(),
     bounds[2].as<double>(), bounds[3].as<double>()};
 
+  meta.cell = optional_field<double>(root, "cell").value_or(1.0);
   meta.shortest_path = optional_field<double>(root, "shortest_path");
   return meta;
 }

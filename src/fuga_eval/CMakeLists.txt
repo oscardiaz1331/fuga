@@ -27,7 +27,8 @@ add_library(fuga_eval_lib
   src/map_capture.cpp
   src/meta.cpp
   src/path_length.cpp
-  src/ranking.cpp)
+  src/ranking.cpp
+  src/coverage.cpp)
 target_include_directories(fuga_eval_lib PUBLIC include)
 target_link_libraries(fuga_eval_lib PUBLIC yaml-cpp::yaml-cpp)
 
@@ -65,6 +66,10 @@ if(BUILD_TESTING)
   target_link_libraries(test_ranking fuga_eval_lib)
   ament_add_gtest(test_judge test/test_judge.cpp)
   target_link_libraries(test_judge fuga_eval_lib)
+  ament_add_gtest(test_coverage test/test_coverage.cpp)
+  target_link_libraries(test_coverage fuga_eval_lib)
+  ament_add_gtest(test_csv test/test_csv.cpp)
+  target_link_libraries(test_csv fuga_eval_lib)
 endif()
 
 ament_package()

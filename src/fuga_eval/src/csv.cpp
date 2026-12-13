@@ -45,6 +45,31 @@ std::string fuga_eval::csv_row(
   return os.str();
 }
 
+std::string fuga_eval::race_csv_header()
+{
+  return "date,robot,algorithm,seed,width,height,difficulty,result,rank,time_s,"
+         "path_length_m,shortest_m,coverage";
+}
+
+std::string fuga_eval::race_csv_row(
+  std::string_view date, std::string_view robot, std::string_view algorithm,
+  const Meta & meta, const Outcome & outcome, unsigned rank, double coverage)
+{
+  std::ostringstream os;
+  os.imbue(std::locale::classic());  // 3.500, no 3,500
+  os << std::fixed << std::setprecision(3);
+  os << csv_escape(date) << ',' << csv_escape(robot) << ',' << csv_escape(algorithm) << ',';
+  if (meta.seed) {os << *meta.seed;}
+  os << ',' << meta.width << ',' << meta.height << ',';
+  if (meta.difficulty) {os << *meta.difficulty;}
+  os << ',' << to_string(outcome.result) << ',';
+  if (rank > 0) {os << rank;}
+  os << ',' << outcome.time_s << ',' << outcome.path_length_m << ',';
+  if (meta.shortest_path) {os << *meta.shortest_path;}
+  os << ',' << coverage;
+  return os.str();
+}
+
 std::string fuga_eval::csv_escape(std::string_view field)
 {
   if (field.find_first_of(",\"\n\r") == std::string_view::npos) {
@@ -70,7 +95,9 @@ std::string fuga_eval::format_local_time(std::time_t t)
   return os.str();
 }
 
-void fuga_eval::append_row(const std::string & path, const std::string & row)
+void fuga_eval::append_row(
+  const std::string & path, const std::string & row,
+  const std::string & header)
 {
   namespace fs = std::filesystem;
   const fs::path file(path);
@@ -86,7 +113,7 @@ void fuga_eval::append_row(const std::string & path, const std::string & row)
     throw std::runtime_error("No se puede escribir en " + path);
   }
   if (empty) {
-    os << csv_header() << '\n';
+    os << header << '\n';
   }
   os << row << '\n';
   if (!os) {

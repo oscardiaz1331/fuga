@@ -1,0 +1,25 @@
+# Compila el workspace y pasa los tests (gtest, pytest y linters) en cada push.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build_and_test:
+    runs-on: ubuntu-24.04
+    container:
+      image: ubuntu:noble
+    steps:
+      - uses: ros-tooling/setup-ros@0.7.22
+        with:
+          required-ros-distributions: jazzy
+      - uses: ros-tooling/action-ros-ci@0.4.8
+        with:
+          target-ros2-distro: jazzy
+          # Todos los paquetes del repo (tools/fuga_rl lleva COLCON_IGNORE)
+          package-name: >-
+            maze_gen maze_export fuga_interfaces fuga_description fuga_slam
+            fuga_nav fuga_perception fuga_cpp_navigate_to_pose
+            fuga_py_navigate_to_pose fuga_agents fuga_eval fuga_bringup

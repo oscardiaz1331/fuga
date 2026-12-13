@@ -1,5 +1,6 @@
 #include "fuga_eval/arbiter_node.hpp"
 
+#include <ctime>
 #include <exception>
 #include <format>
 #include <memory>
@@ -7,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "fuga_eval/csv.hpp"
 #include "fuga_eval/meta.hpp"
 #include "fuga_eval/ranking.hpp"
 #include "fuga_interfaces/msg/robot_result.hpp"
@@ -68,6 +70,10 @@ fuga_eval::ArbiterNode::ArbiterNode()
   declare_parameter("exit_margin", 0.2);
   declare_parameter("start_threshold", 0.02);
   declare_parameter("min_step", 0.001);
+  // "" = no CSV. One row per robot when the race finishes (benchmark, N8)
+  declare_parameter("results_file", std::string{});
+  // true: exit when the race finishes, so that race.launch.py closes (benchmark)
+  declare_parameter("exit_when_finished", false);
 }
 
 void fuga_eval::ArbiterNode::on_pose(std::size_t i, const PoseStamped & msg)
@@ -78,8 +84,9 @@ void fuga_eval::ArbiterNode::on_pose(std::size_t i, const PoseStamped & msg)
   }
   const bool was_started = r.judge.started();
   const double t = rclcpp::Time(msg.header.stamp).seconds();
-  r.outcome = r.judge.update(
-    t, {msg.pose.position.x - r.offset.x, msg.pose.position.y - r.offset.y});
+  const Point p{msg.pose.position.x - r.offset.x, msg.pose.position.y - r.offset.y};
+  r.coverage.add(p);
+  r.outcome = r.judge.update(t, p);
 
   if (r.outcome) {
     RCLCPP_INFO(
@@ -113,6 +120,7 @@ void fuga_eval::ArbiterNode::publish_status()
       result.time_s = r.outcome->time_s;
       result.path_length_m = r.outcome->path_length_m;
     }
+    result.coverage = r.coverage.ratio();
     result.rank = ranks[i];
     status.robots.push_back(result);
     all_finished = all_finished && r.judge.finished();
@@ -128,6 +136,43 @@ void fuga_eval::ArbiterNode::publish_status()
       RCLCPP_INFO(
         get_logger(), "  %s  %s (%s)", position.c_str(), r.name.c_str(), r.algorithm.c_str());
     }
+    on_race_finished();
+  }
+}
+
+void fuga_eval::ArbiterNode::on_race_finished()
+{
+  // Only once: reactivating the arbiter publishes the (finished) status again
+  if (finished_handled_) {
+    return;
+  }
+  finished_handled_ = true;
+
+  const std::string file = get_parameter("results_file").as_string();
+  if (!file.empty()) {
+    std::vector<std::optional<Outcome>> outcomes;
+    for (const Robot & r : robots_) {
+      outcomes.push_back(r.outcome);
+    }
+    const auto ranks = rank(outcomes);
+    const std::string date = format_local_time(std::time(nullptr));
+    try {
+      for (std::size_t i = 0; i < robots_.size(); ++i) {
+        const Robot & r = robots_[i];
+        append_row(
+          file, race_csv_row(
+            date, r.name, r.algorithm, r.meta, *r.outcome, ranks[i], r.coverage.ratio()),
+          race_csv_header());
+      }
+      RCLCPP_INFO(get_logger(), "Resultados guardados en %s", file.c_str());
+    } catch (const std::exception & e) {
+      RCLCPP_ERROR(get_logger(), "No se pudo escribir %s: %s", file.c_str(), e.what());
+    }
+  }
+
+  if (get_parameter("exit_when_finished").as_bool()) {
+    // After this callback, like exit_after_failure (exit code 0: failed_ is false)
+    exit_timer_ = create_wall_timer(std::chrono::seconds(0), [] {rclcpp::shutdown();});
   }
 }
 
@@ -208,8 +253,10 @@ fuga_eval::ArbiterNode::CallbackReturn fuga_eval::ArbiterNode::on_configure(
 
   robots_.clear();
   for (std::size_t i = 0; i < n; ++i) {
+    Meta meta;
     try {
-      config.bounds = load_meta(meta_files[i]).bounds;  // Maze coordinates
+      meta = load_meta(meta_files[i]);
+      config.bounds = meta.bounds;  // Maze coordinates
     } catch (const std::exception & e) {
       RCLCPP_ERROR(get_logger(), "No se pudo leer %s: %s", meta_files[i].c_str(), e.what());
       robots_.clear();
@@ -220,7 +267,8 @@ fuga_eval::ArbiterNode::CallbackReturn fuga_eval::ArbiterNode::on_configure(
       Robot{names[i], algorithms[i], {offsets_x[i], offsets_y[i]},
         {offsets_x[i] + (config.bounds.x_min + config.bounds.x_max) / 2.0,
           offsets_y[i] + config.bounds.y_max + 1.5},
-        Judge(config), std::nullopt, nullptr});
+        Judge(config), meta, CellCoverage(meta.width, meta.height, meta.cell), std::nullopt,
+        nullptr});
     RCLCPP_INFO(
       get_logger(), "%s (%s): laberinto %s, offset (%.1f, %.1f)", names[i].c_str(),
       algorithms[i].c_str(), meta_files[i].c_str(), offsets_x[i], offsets_y[i]);
