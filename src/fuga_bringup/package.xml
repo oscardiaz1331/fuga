@@ -16,6 +16,9 @@
   <exec_depend>fuga_agents</exec_depend>
   <exec_depend>fuga_eval</exec_depend>
   <exec_depend>fuga_perception</exec_depend>
+  <!-- multi.launch.py: puente de /clock y los nodos que mete en cada namespace -->
+  <exec_depend>ros_gz_bridge</exec_depend>
+  <exec_depend>ros_gz_sim</exec_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

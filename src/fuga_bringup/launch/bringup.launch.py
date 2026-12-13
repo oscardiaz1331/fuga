@@ -4,14 +4,14 @@ import time
 
 from launch import LaunchDescription
 from launch.actions import (DeclareLaunchArgument, IncludeLaunchDescription,
-                            OpaqueFunction, RegisterEventHandler, Shutdown)
-from launch.conditions import IfCondition
+                            LogInfo, OpaqueFunction, RegisterEventHandler,
+                            Shutdown)
 from launch.event_handlers import OnProcessExit
 import launch.logging
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import (LaunchConfiguration, PathJoinSubstitution,
                                   PythonExpression)
-from launch_ros.actions import Node
+from launch_ros.actions import LifecycleNode, Node
 from launch_ros.substitutions import FindPackageShare
 
 
@@ -71,6 +71,70 @@ def kill_gz(event, context):
     return None
 
 
+# Lo que se lanza ademas del robot, segun el agente. Comun a bringup y multi.
+# needs: sin ello el agente no funciona. wants: lo usa si esta, pero funciona
+# sin ello (todos miran la TF exit_tag para salir; sin detector salen a ciegas)
+STACKS = ('slam', 'nav2', 'apriltag')
+AGENT_STACKS = {
+    'wall_follower': {'needs': set(), 'wants': {'apriltag'}},
+    'pledge': {'needs': set(), 'wants': {'apriltag'}},
+    'frontier_explorer': {'needs': {'slam', 'nav2'}, 'wants': {'apriltag'}},
+    'none': {'needs': set(), 'wants': set()},
+}
+# Nav2 necesita el /map y la TF map -> odom que publica SLAM
+STACK_NEEDS = {'nav2': {'slam'}}
+
+
+def declare_stack_args():
+    """slam, nav2 y apriltag: auto (lo que use el agente), true o false."""
+    descriptions = {
+        'slam': 'slam_toolbox. Con true y cualquier agente, el juez guarda el '
+                'mapa y su IoU',
+        'nav2': 'Nav2 (arrastra slam). Ojo con true y wall_follower o pledge: '
+                'tambien publican en cmd_vel',
+        'apriltag': 'Deteccion del tag de las salidas (detector:=...)',
+    }
+    return [DeclareLaunchArgument(
+        stack, default_value='auto', choices=['auto', 'true', 'false'],
+        description=descriptions[stack] + '. auto: solo si el agente lo usa')
+        for stack in STACKS]
+
+
+def resolve_stacks(agent, context):
+    """Conjunto de STACKS a lanzar para este agente.
+
+    auto lo decide AGENT_STACKS; true y false lo fuerzan. Falla si se quita
+    algo que el agente necesita, y anade lo que necesite otro stack (nav2 ->
+    slam) salvo que se haya quitado a mano
+    """
+    if agent not in AGENT_STACKS:
+        raise RuntimeError("Agente desconocido '%s'. Opciones: %s"
+                           % (agent, ', '.join(AGENT_STACKS)))
+    needs = AGENT_STACKS[agent]['needs']
+    wants = AGENT_STACKS[agent]['wants']
+    choice = {stack: LaunchConfiguration(stack).perform(context).lower()
+              for stack in STACKS}
+
+    enabled = set()
+    for stack in STACKS:
+        if choice[stack] == 'false' and stack in needs:
+            raise RuntimeError('%s necesita %s: quita %s:=false'
+                               % (agent, stack, stack))
+        if choice[stack] == 'true' or (choice[stack] == 'auto'
+                                       and stack in needs | wants):
+            enabled.add(stack)
+
+    for stack in list(enabled):
+        for dep in STACK_NEEDS.get(stack, ()):
+            if dep in enabled:
+                continue
+            if choice[dep] == 'false':
+                raise RuntimeError('%s necesita %s: quita %s:=false'
+                                   % (stack, dep, dep))
+            enabled.add(dep)
+    return enabled
+
+
 def generate_launch_description():
     # Argumentos de cada launch incluido, reexpuestos aqui con los mismos
     # nombres y valores por defecto para poder cambiarlos desde bringup
@@ -81,19 +145,12 @@ def generate_launch_description():
 
     declare_args = [DeclareLaunchArgument(name, default_value=value)
                     for name, value in {**maze_args, **spawn_args}.items()]
-    declare_slam = DeclareLaunchArgument(
-        'slam', default_value='true',
-        description='false para lanzar solo mundo y robot (p. ej. agentes N1)')
-    declare_nav2 = DeclareLaunchArgument(
-        'nav2', default_value='false',
-        description='true para lanzar Nav2 (necesita slam:=true). Usar con '
-                    'agent:=frontier_explorer o agent:=none: wall_follower y '
-                    'pledge tambien publican en /cmd_vel')
     declare_agent = DeclareLaunchArgument(
         'agent', default_value='wall_follower',
-        description='wall_follower, pledge, frontier_explorer (necesita '
-                    'nav2:=true) o none para no lanzar agente ni juez (p. ej. '
-                    'para mover el robot con teleop)')
+        description='wall_follower, pledge, frontier_explorer o none para no '
+                    'lanzar agente ni juez (p. ej. para mover el robot con '
+                    'teleop). SLAM, Nav2 y AprilTag se lanzan segun lo que use '
+                    '(AGENT_STACKS)')
     declare_results = DeclareLaunchArgument(
         'results',
         default_value=PathJoinSubstitution([LaunchConfiguration('folder'),
@@ -104,17 +161,14 @@ def generate_launch_description():
         default_value=PathJoinSubstitution([LaunchConfiguration('folder'),
                                             'maps']),
         description='Carpeta donde el juez guarda el mapa SLAM al terminar '
-                    '(con slam:=true) y su IoU frente a maze.pgm')
-    declare_apriltag = DeclareLaunchArgument(
-        'apriltag', default_value='true',
-        description='false para no lanzar la deteccion de AprilTags de las '
-                    'salidas (necesita ros-jazzy-apriltag-ros)')
+                    '(si hay SLAM) y su IoU frente a maze.pgm')
     declare_detector = DeclareLaunchArgument(
         'detector', default_value='apriltag_ros',
-        choices=['apriltag_ros', 'opencv'],
-        description='Detector de AprilTags con apriltag:=true: apriltag_ros u '
-                    'opencv (AprilTagFinder de fuga_perception). Solo se lanza '
-                    'uno, los dos publican la TF exit_tag')
+        choices=['apriltag_ros', 'opencv', 'both'],
+        description='Detector de AprilTags con apriltag:=true: apriltag_ros, '
+                    'opencv (AprilTagFinder de fuga_perception) o both para '
+                    'compararlos (los agentes usan el de opencv; apriltag_ros '
+                    'publica exit_tag_ros)')
     agent = LaunchConfiguration('agent')
 
     # 1) Mundo: genera el laberinto y abre Gazebo con el
@@ -132,67 +186,6 @@ def generate_launch_description():
                      'x': PythonExpression([LaunchConfiguration('start_x'), ' + 0.5']),
                      'y': PythonExpression([LaunchConfiguration('start_y'), ' + 0.5'])})
 
-    # 3) SLAM, cuando el robot ya existe (sale el nodo create). Si arrancara
-    # antes no habria TF odom -> base_link ni /scan y daria avisos al principio
-    slam = RegisterEventHandler(
-        OnProcessExit(
-            target_action=is_create,
-            on_exit=[include('fuga_slam', 'slam.launch.py', {})]),
-        condition=IfCondition(LaunchConfiguration('slam')))
-
-    # 3b) Nav2, a la vez que SLAM y por el mismo motivo. Sus costmaps esperan a
-    # que SLAM publique /map y map -> odom, asi que no hace falta mas retraso
-    nav2 = RegisterEventHandler(
-        OnProcessExit(
-            target_action=is_create,
-            on_exit=[include('fuga_nav', 'nav2.launch.py', {})]),
-        condition=IfCondition(LaunchConfiguration('nav2')))
-
-    # 3c) Deteccion de AprilTags, tambien cuando el robot ya existe: antes no
-    # hay imagen de la camara. Publica /detections y la TF camara -> tag
-    apriltag = RegisterEventHandler(
-        OnProcessExit(
-            target_action=is_create,
-            on_exit=[include('fuga_perception', 'apriltag.launch.py',
-                             {'detector': LaunchConfiguration('detector')})]),
-        condition=IfCondition(LaunchConfiguration('apriltag')))
-
-    # 4) Agente y juez, juntos y tambien cuando el robot ya existe. Juntos para
-    # que el start_timeout del juez no corra mientras el agente aun no esta.
-    # El nombre del agente va a los dos: al agente para elegir cual crear y al
-    # juez para apuntarlo en el CSV
-    agent_node = Node(
-        package='fuga_agents', executable='fuga_agents',
-        arguments=[agent],
-        # use_sim_time: el agente usa now() (exit_timeout) y frontier_explorer
-        # un timer con el reloj del nodo
-        # require_exit_tag: sin detector, frontier_explorer sale sin esperar al tag
-        parameters=[{'use_sim_time': True,
-                     'require_exit_tag': LaunchConfiguration('apriltag')}],
-        output='screen')
-    judge = Node(
-        package='fuga_eval', executable='judge_node',
-        parameters=[{
-            'meta_file': PathJoinSubstitution([LaunchConfiguration('folder'),
-                                               'meta.yaml']),
-            'csv_file': LaunchConfiguration('results'),
-            'algorithm': agent,
-            # Sin SLAM no hay /map que guardar
-            'save_map': LaunchConfiguration('slam'),
-            'map_dir': LaunchConfiguration('maps'),
-        }],
-        output='screen')
-    run = RegisterEventHandler(
-        OnProcessExit(target_action=is_create, on_exit=[agent_node, judge]),
-        condition=IfCondition(PythonExpression(["'", agent, "' != 'none'"])))
-
-    # 5) Cuando el juez termina (exit, timeout o no_start, ya con la fila en el
-    # CSV) se cierra todo: Gazebo, agente, SLAM, RViz. Asi cada ros2 launch
-    # vuelve solo y un script puede encadenar ejecuciones
-    stop_all = RegisterEventHandler(
-        OnProcessExit(target_action=judge,
-                      on_exit=[Shutdown(reason='el juez ha terminado')]))
-
     # 6) Cuando sale Gazebo (al cerrar el launch o su ventana), matar sus
     # restos. Sin target_action: el proceso esta dentro de gz_sim.launch.py y
     # kill_gz lo reconoce por el comando
@@ -208,16 +201,79 @@ def generate_launch_description():
                 'Ya hay un Gazebo corriendo, de un bringup anterior que no se '
                 "cerro bien. Verlo: pgrep -fa 'gz sim'. Cerrarlo: "
                 "pkill -f '%s'" % GZ_PATTERN)
-        return [maze, spawn, slam, nav2, apriltag, run, stop_all, cleanup]
+
+        # Que se lanza ademas del robot: lo que use el agente, salvo que se
+        # fuerce con slam:=/nav2:=/apriltag:=
+        agent_name = agent.perform(context)
+        stacks = resolve_stacks(agent_name, context)
+        actions = [maze, spawn, cleanup, LogInfo(msg='Agente %s: %s' % (
+            agent_name, ', '.join(s for s in STACKS if s in stacks) or 'sin extras'))]
+
+        # 3) SLAM, Nav2 y AprilTags cuando el robot ya existe (sale el nodo
+        # create). Antes no habria TF odom -> base_link, /scan ni imagen y
+        # darian avisos al principio. Los costmaps de Nav2 esperan a que SLAM
+        # publique /map y map -> odom, asi que no hace falta mas retraso.
+        # AprilTags publica /detections y la TF camara -> tag
+        after_spawn = []
+        if 'slam' in stacks:
+            after_spawn.append(include('fuga_slam', 'slam.launch.py', {}))
+        if 'nav2' in stacks:
+            after_spawn.append(include('fuga_nav', 'nav2.launch.py', {}))
+        if 'apriltag' in stacks:
+            after_spawn.append(include(
+                'fuga_perception', 'apriltag.launch.py',
+                {'detector': LaunchConfiguration('detector')}))
+
+        # 4) Agente y juez, juntos y tambien cuando el robot ya existe. Juntos
+        # para que el start_timeout del juez no corra mientras el agente aun no
+        # esta. El nombre del agente va a los dos: al agente para elegir cual
+        # crear y al juez para apuntarlo en el CSV
+        if agent_name != 'none':
+            agent_node = Node(
+                package='fuga_agents', executable='fuga_agents',
+                arguments=[agent_name],
+                # use_sim_time: el agente usa now() (exit_timeout) y
+                # frontier_explorer un timer con el reloj del nodo.
+                # require_exit_tag: sin detector, frontier_explorer sale sin
+                # esperar al tag
+                parameters=[{'use_sim_time': True,
+                             'require_exit_tag': 'apriltag' in stacks}],
+                output='screen')
+            # Lifecycle node: autostart hace configure (carga meta.yaml) y
+            # activate (empieza a juzgar) en cuanto arranca
+            judge = LifecycleNode(
+                package='fuga_eval', executable='judge_node',
+                name='judge', namespace='', autostart=True,
+                parameters=[{
+                    'meta_file': PathJoinSubstitution(
+                        [LaunchConfiguration('folder'), 'meta.yaml']),
+                    'csv_file': LaunchConfiguration('results'),
+                    'algorithm': agent_name,
+                    # Sin SLAM no hay /map que guardar
+                    'save_map': 'slam' in stacks,
+                    'map_dir': LaunchConfiguration('maps'),
+                }],
+                output='screen')
+            after_spawn += [agent_node, judge]
+
+            # 5) Cuando el juez termina (exit, timeout o no_start, ya con la
+            # fila en el CSV) se cierra todo: Gazebo, agente, SLAM, RViz. Asi
+            # cada ros2 launch vuelve solo y un script puede encadenar ejecuciones
+            actions.append(RegisterEventHandler(
+                OnProcessExit(target_action=judge,
+                              on_exit=[Shutdown(reason='el juez ha terminado')])))
+
+        if after_spawn:
+            actions.append(RegisterEventHandler(
+                OnProcessExit(target_action=is_create, on_exit=after_spawn)))
+        return actions
 
     return LaunchDescription([
         *declare_args,
-        declare_slam,
-        declare_nav2,
+        *declare_stack_args(),
         declare_agent,
         declare_results,
         declare_maps,
-        declare_apriltag,
         declare_detector,
         OpaqueFunction(function=start),
     ])

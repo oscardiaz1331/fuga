@@ -1,4 +1,7 @@
-slam_toolbox:
+# /** y no slam_toolbox: la clave se compara con el nombre completo del nodo, y
+# dentro de un namespace es /r0/slam_toolbox. Este fichero solo lo carga
+# slam_toolbox, asi que el comodin no afecta a otros nodos
+/**:
   ros__parameters:
 
     # Plugin params
@@ -13,7 +16,10 @@ slam_toolbox:
     odom_frame: odom
     map_frame: map
     base_frame: base_link
-    scan_topic: /scan
+    # Relativos para que valgan en un namespace (/r0/scan, /r0/map). Por
+    # defecto slam_toolbox usa /scan y /map, absolutos
+    scan_topic: scan
+    map_name: map
     use_map_saver: true
     mode: mapping #localization
 

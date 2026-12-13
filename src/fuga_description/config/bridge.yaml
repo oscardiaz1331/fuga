@@ -2,9 +2,18 @@
 # direction: GZ_TO_ROS = de Gazebo a ROS, ROS_TO_GZ = de ROS a Gazebo.
 # ros_topic_name y gz_topic_name pueden ser distintos: asi se renombra un topic
 # sin tocar el sensor (el lidar publica en "lidar" y en ROS sale como "scan")
+#
+# Es una plantilla: spawn.launch.py cambia {robot} por el nombre del robot
+# (robot_name del xacro) y escribe el resultado en un fichero temporal.
+# - Lado Gazebo: lleva el nombre del robot delante, como los topics del xacro.
+#   Gazebo no tiene namespaces, asi que asi es como se separan varios robots.
+# - Lado ROS: relativo ("scan", no "/scan"). Si el bridge va dentro de un
+#   namespace (PushRosNamespace('r0')) sale como /r0/scan; si no, como /scan.
 
-# Hora de la simulacion: los nodos con use_sim_time la usan en vez del reloj real
-- ros_topic_name: "clock"
+# Hora de la simulacion: los nodos con use_sim_time la usan en vez del reloj real.
+# Absoluto (/clock) porque los nodos la leen ahi aunque esten en un namespace.
+# Con varios robots se puentea una sola vez (bridge_clock:=false en spawn)
+- ros_topic_name: "/clock"
   gz_topic_name: "clock"
   ros_type_name: "rosgraph_msgs/msg/Clock"
   gz_type_name: "gz.msgs.Clock"
@@ -12,20 +21,20 @@
 
 # Ordenes de velocidad (teleop, nav2) hacia el plugin DiffDrive
 - ros_topic_name: "cmd_vel"
-  gz_topic_name: "cmd_vel"
+  gz_topic_name: "{robot}/cmd_vel"
   ros_type_name: "geometry_msgs/msg/Twist"
   gz_type_name: "gz.msgs.Twist"
   direction: ROS_TO_GZ
 
 # Odometria y transformada odom -> base_link que publica DiffDrive
 - ros_topic_name: "odom"
-  gz_topic_name: "odom"
+  gz_topic_name: "{robot}/odom"
   ros_type_name: "nav_msgs/msg/Odometry"
   gz_type_name: "gz.msgs.Odometry"
   direction: GZ_TO_ROS
 
 - ros_topic_name: "tf"
-  gz_topic_name: "tf"
+  gz_topic_name: "{robot}/tf"
   ros_type_name: "tf2_msgs/msg/TFMessage"
   gz_type_name: "gz.msgs.Pose_V"
   direction: GZ_TO_ROS
@@ -33,40 +42,42 @@
 # Posicion de las ruedas: robot_state_publisher la necesita para publicar sus
 # frames en TF; sin ella RViz pinta el RobotModel sin ruedas
 - ros_topic_name: "joint_states"
-  gz_topic_name: "joint_states"
+  gz_topic_name: "{robot}/joint_states"
   ros_type_name: "sensor_msgs/msg/JointState"
   gz_type_name: "gz.msgs.Model"
   direction: GZ_TO_ROS
 
 - ros_topic_name: "imu"
-  gz_topic_name: "imu"
+  gz_topic_name: "{robot}/imu"
   ros_type_name: "sensor_msgs/msg/Imu"
   gz_type_name: "gz.msgs.IMU"
   direction: GZ_TO_ROS
 
 - ros_topic_name: "scan"
-  gz_topic_name: "lidar"
+  gz_topic_name: "{robot}/lidar"
   ros_type_name: "sensor_msgs/msg/LaserScan"
   gz_type_name: "gz.msgs.LaserScan"
   direction: GZ_TO_ROS
 
 # Pose real del robot en el mundo (PosePublisher), para el juez.
-# PoseStamped para tener la hora de simulacion en header.stamp
+# PoseStamped para tener la hora de simulacion en header.stamp.
+# Gazebo la publica en /model/<nombre del modelo>/pose
 - ros_topic_name: "ground_truth/pose"
-  gz_topic_name: "/model/fuga/pose"
+  gz_topic_name: "/model/{robot}/pose"
   ros_type_name: "geometry_msgs/msg/PoseStamped"
   gz_type_name: "gz.msgs.Pose"
   direction: GZ_TO_ROS
 
-# Camara RGB: imagen y parametros intrinsecos (necesarios para proyectar pixeles)
+# Camara RGB: imagen y parametros intrinsecos (necesarios para proyectar pixeles).
+# El sensor publica camera_info al lado de la imagen: {robot}/camera/camera_info
 - ros_topic_name: "camera/image_raw"
-  gz_topic_name: "camera/image"
+  gz_topic_name: "{robot}/camera/image"
   ros_type_name: "sensor_msgs/msg/Image"
   gz_type_name: "gz.msgs.Image"
   direction: GZ_TO_ROS
 
 - ros_topic_name: "camera/camera_info"
-  gz_topic_name: "camera/camera_info"
+  gz_topic_name: "{robot}/camera/camera_info"
   ros_type_name: "sensor_msgs/msg/CameraInfo"
   gz_type_name: "gz.msgs.CameraInfo"
   direction: GZ_TO_ROS

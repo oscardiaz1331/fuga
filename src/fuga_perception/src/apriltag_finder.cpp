@@ -19,7 +19,9 @@ AprilTagFinder::AprilTagFinder()
     {tag_size / 2.0f, -tag_size / 2.0f, 0.0f},
     {-tag_size / 2.0f, -tag_size / 2.0f, 0.0f}};
   camera_subscriber_ = image_transport::create_camera_subscription(
-    this, "/camera/image_raw",
+    // Relativo: dentro de un namespace es /r0/camera/image_raw. camera_info se
+    // busca al lado: camera/camera_info
+    this, "camera/image_raw",
     [this, tag_corners](
       const sensor_msgs::msg::Image::ConstSharedPtr & image_msg,
       const sensor_msgs::msg::CameraInfo::ConstSharedPtr & camera_info_msg) {
