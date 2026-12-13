@@ -311,8 +311,8 @@ Pendiente:
 - Ajustar las velocidades de Nav2 a las celdas de 1 m (siguen los valores por
   defecto: hasta 0.5 m/s). La inflación de los costmaps y la carga de MPPI ya están
   ajustadas al laberinto.
-- Tests del juez (`Judge`, `PathLength`, CSV y `meta`); la clasificación del
-  árbitro ya los tiene.
+- Tests de `PathLength`, CSV y `meta` (el juez y la clasificación del árbitro ya
+  los tienen).
 - Diagnosticar la deriva de la odometría.
 
 ## Licencia

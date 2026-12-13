@@ -219,8 +219,10 @@ lanzan solo si el agente los usa, segun `AGENT_STACKS` en `bringup.launch.py`
 - `necesita`: sin ello no funciona (`frontier_explorer` lee `map` y manda goals a
   `navigate_to_pose`). Quitarlo con `false` hace fallar el launch con un mensaje.
 - `usa si esta`: todos los agentes miran la TF `exit_tag` (en `FugaAgent`) para
-  salir; sin detector siguen funcionando, pero salen sin ver el tag. Se puede quitar
-  con `apriltag:=false` (a `frontier_explorer` le llega `require_exit_tag: false`).
+  salir. Se puede quitar con `apriltag:=false`: los agentes siguen funcionando, pero
+  no reconocen la salida. El seguidor de pared y Pledge pueden salir igual siguiendo
+  la pared; `frontier_explorer` no tiene otra forma de encontrarla (no busca salidas
+  en el mapa: lo de fuera se queda desconocido en SLAM).
 - `true` lo fuerza aunque el agente no lo use: `slam:=true` con `wall_follower` para
   que el juez guarde el mapa y su IoU.
 - `nav2` arrastra `slam` (`STACK_NEEDS`): Nav2 navega sobre el `/map` y la TF
@@ -390,6 +392,16 @@ ros2 launch fuga_slam slam.launch.py
 ros2 launch fuga_slam slam.launch.py slam_params_file:=/ruta/otro.yaml   # probar otros parametros
 ```
 
+slam_toolbox es un *lifecycle node*. `slam.launch.py` incluye el
+`online_async_launch.py` de slam_toolbox con `use_lifecycle_manager:=true` y lanza
+un `lifecycle_manager` de Nav2 (`lifecycle_manager_slam`, `node_names: [slam_toolbox]`)
+que lo configura y activa por servicios. Sin eso, el launch de slam_toolbox lo
+configura y espera el evento de transicion para activarlo; con varios robots
+arrancando a la vez el evento a veces se pierde, SLAM se queda en `inactive` y no hay
+`/map` (el explorador no se mueve y el planner de Nav2 no termina de activarse). Se
+ve en el log: `lifecycle_manager_slam ... Managed nodes are active`. A mano:
+`ros2 lifecycle get /slam_toolbox` (o `/r0/slam_toolbox`).
+
 Parametros en `src/fuga_slam/config/mapper_params_online_async.yaml`. Cambiados
 respecto al de slam_toolbox:
 
@@ -520,8 +532,11 @@ Adaptador fino entre ROS y la libreria. Es un *lifecycle node*:
   `rclcpp::Time(stamp).seconds()`. Solo `stamp.sec` redondea a segundos enteros y
   solo `stamp.nanosec` es la parte fraccionaria (vuelve a 0 cada segundo).
 - Al terminar: log, fila en el CSV, mapa SLAM (ver abajo) y `rclcpp::shutdown()`,
-  que hace que `spin()` vuelva y el proceso salga. Si `meta.yaml` no existe o esta mal: log `FATAL` y
-  sale con codigo 1 (el bringup tambien se cierra).
+  que hace que `spin()` vuelva y el proceso salga. Si `meta.yaml` no existe o esta mal,
+  `configure` falla: log `FATAL`, `rclcpp::shutdown()` y sale con codigo 1 (el
+  bringup tambien se cierra). Sin el `shutdown()` el proceso seguiria vivo en
+  `unconfigured` y el bringup no se cerraria nunca. El arbitro hace lo mismo, y
+  `race.launch.py` se cierra si el arbitro sale.
 - Arrancarlo a la vez que el agente: la primera pose que recibe es el origen, y
   `start_timeout` (30 s) cuenta desde ella.
 
@@ -843,8 +858,8 @@ rviz2 -d $(ros2 pkg prefix fuga_bringup)/share/fuga_bringup/rviz/race.rviz
 
 - `package.xml`: rellenar `<description>` en `fuga_description`, `fuga_agents`,
   `fuga_slam` y `fuga_eval`, y `<license>` en `maze_export` (siguen con TODO).
-- Tests gtest de `fuga_eval_lib`: hay `test_map_capture.cpp` y `test_ranking.cpp`;
-  faltan `Judge`, `PathLength`, `csv` y `meta`.
+- Tests gtest de `fuga_eval_lib`: hay `test_judge.cpp`, `test_ranking.cpp` y
+  `test_map_capture.cpp`; faltan `PathLength`, `csv` y `meta`.
 - Tamano de celda (1 m) duplicado: `kCell` en `maze_export/export.hpp`, el `+ 0.5`
   con que `bringup.launch.py` pasa de `start_x`/`start_y` a la posicion del spawn y
   `CELL` en `multi.launch.py`. Si cambia, tocar los tres (o que los launch lo lean
