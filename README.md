@@ -42,8 +42,11 @@ va construyendo slam_toolbox; en rojo, las lecturas del lidar sobre los muros.*
   cancelan si tarda demasiado. La clase C++ (`NavigateToPoseCpp`) también se usa como
   librería: devuelve un future por goal y permite cancelarlo; la usa el explorador de
   fronteras.
-- **Bringup** (`fuga_bringup`): un solo launch para mundo, robot, SLAM, Nav2, agente
-  y juez. Se cierra solo cuando el juez termina, así que se puede lanzar en bucle.
+- **Bringup** (`fuga_bringup`): un solo launch para mundo, robot, agente y juez, que
+  añade SLAM, Nav2 y la detección de AprilTags solo si el agente los usa. Se cierra
+  solo cuando el juez termina, así que se puede lanzar en bucle. `multi.launch.py`
+  lanza N robots, cada uno en su laberinto y en su namespace (`/r0`, `/r1`…),
+  dentro del mismo Gazebo.
 
 ## Estructura
 
@@ -57,7 +60,7 @@ src/fuga_eval/           juez (librería + judge_node)
 src/fuga_nav/            parámetros y launch de Nav2
 src/fuga_py_navigate_to_pose/  cliente Python de NavigateToPose
 src/fuga_cpp_navigate_to_pose/ cliente C++ de NavigateToPose
-src/fuga_bringup/        bringup.launch.py
+src/fuga_bringup/        bringup.launch.py (1 robot) y multi.launch.py (N robots)
 docs/                    notas de aprendizaje e imágenes
 knowledge.md             chuleta de comandos y diagnóstico
 ```
@@ -87,13 +90,29 @@ source install/setup.bash
 
 ## Uso rápido
 
-Un solo comando genera un laberinto 10x10, abre Gazebo y RViz, mete el robot, arranca
-SLAM, el seguidor de pared y el juez. Cuando el robot sale (o se acaba el tiempo) el
-juez escribe el resultado y se cierra todo:
+Un solo comando genera un laberinto 10x10, abre Gazebo y RViz, mete el robot y
+arranca el seguidor de pared, el detector de AprilTags de las salidas y el juez.
+Cuando el robot sale (o se acaba el tiempo) el juez escribe el resultado y se cierra
+todo:
 
 ```bash
 ros2 launch fuga_bringup bringup.launch.py
 ```
+
+El bringup lanza SLAM, Nav2 y AprilTags solo si el agente los usa (`slam`, `nav2` y
+`apriltag` valen `auto` por defecto):
+
+| Agente | Qué lanza además del robot |
+|---|---|
+| `wall_follower`, `pledge` | AprilTags |
+| `frontier_explorer` | SLAM, Nav2 y AprilTags |
+| `none` | nada |
+
+Con `true` o `false` se fuerza cada uno. Si se quita algo que el agente necesita
+(`agent:=frontier_explorer nav2:=false`), el launch falla al momento con un
+mensaje; `nav2:=true` añade SLAM, porque Nav2 navega sobre su mapa. La tabla está en
+`AGENT_STACKS` (`bringup.launch.py`), y el log de arranque dice qué se lanza
+(`Agente wall_follower: apriltag`).
 
 Algunas variantes:
 
@@ -101,7 +120,8 @@ Algunas variantes:
 ros2 launch fuga_bringup bringup.launch.py agent:=pledge                  # otro agente
 ros2 launch fuga_bringup bringup.launch.py width:=15 height:=15 difficulty:=5 seed:=42
 ros2 launch fuga_bringup bringup.launch.py start_x:=4 start_y:=4          # robot en la celda (4, 4)
-ros2 launch fuga_bringup bringup.launch.py slam:=false rviz:=false        # solo mundo, robot, agente y juez
+ros2 launch fuga_bringup bringup.launch.py slam:=true                     # wall_follower + SLAM: el juez guarda el mapa y su IoU
+ros2 launch fuga_bringup bringup.launch.py apriltag:=false rviz:=false    # solo mundo, robot, agente y juez
 ros2 launch fuga_bringup bringup.launch.py rtf:=10 step:=0.005 headless:=true rviz:=false  # ~5x más rápido, sin ventanas
 ros2 launch fuga_bringup bringup.launch.py --show-args                    # todos los argumentos
 
@@ -109,12 +129,12 @@ ros2 launch fuga_bringup bringup.launch.py --show-args                    # todo
 ros2 launch fuga_bringup bringup.launch.py agent:=none
 ros2 run teleop_twist_keyboard teleop_twist_keyboard
 
-# Explorador de fronteras: necesita SLAM y Nav2. No publica en /cmd_vel (mueve
-# el robot a través de Nav2), así que es el único agente compatible con nav2:=true
-ros2 launch fuga_bringup bringup.launch.py nav2:=true agent:=frontier_explorer
+# Explorador de fronteras: lanza solo SLAM y Nav2. No publica en /cmd_vel (mueve
+# el robot a través de Nav2), así que es el único agente compatible con Nav2
+ros2 launch fuga_bringup bringup.launch.py agent:=frontier_explorer
 # Con Gazebo, RViz, SLAM y Nav2 a la vez la simulación puede ir por debajo del
 # tiempo real (se ve con gz topic -e -t /stats). Sin ventanas va más rápido
-ros2 launch fuga_bringup bringup.launch.py nav2:=true agent:=frontier_explorer rviz:=false headless:=true
+ros2 launch fuga_bringup bringup.launch.py agent:=frontier_explorer rviz:=false headless:=true
 
 # Nav2 con un cliente a mano (con agent:=none: wall_follower y pledge también
 # publican en /cmd_vel). Cuando el log diga "Managed nodes are active", el
@@ -141,6 +161,32 @@ Si queda un Gazebo abierto de una ejecución anterior, el bringup no arranca y a
 (el robot aparecería en el laberinto viejo). Se cierra con
 `pkill -f '(^|/)gz sim( |$)'`.
 
+## Varios robots
+
+`multi.launch.py` mete N robots en un solo Gazebo, cada uno en su propio laberinto
+y con sus nodos en su namespace (`/r0`, `/r1`…). Cada robot lanza lo que use su
+agente, con la misma tabla que el bringup:
+
+```bash
+ros2 launch fuga_bringup multi.launch.py n:=3                                       # 3 seguidores de pared
+ros2 launch fuga_bringup multi.launch.py n:=3 agent:=wall_follower,pledge,frontier_explorer  # un agente por robot
+ros2 launch fuga_bringup multi.launch.py n:=3 seed:=42                              # el mismo laberinto para todos
+ros2 launch fuga_bringup multi.launch.py n:=2 namespaced:=false                     # experimento: sin namespaces, todo choca
+```
+
+- Los laberintos van en `<folder>/r<i>/` (por defecto `/tmp/maze_multi`), con su
+  `meta.yaml`, y se juntan en `<folder>/world.sdf` con nombres únicos (`maze_r0`,
+  `maze_r1`…). El laberinto *i* va desplazado *i* · (`width` + `gap`) en x; `gap`
+  (12 m por defecto) es mayor que el alcance del lidar, para que ningún robot vea el
+  laberinto de otro.
+- Con `seed:=0` (por defecto) cada robot tiene un laberinto distinto; con otra
+  `seed`, todos el mismo.
+- No lanza juez ni RViz: termina con Ctrl+C. La pose real (`/r<i>/ground_truth/pose`)
+  va en coordenadas del mundo: para compararla con el `meta.yaml` de cada robot hay
+  que restar su offset, que el log muestra al arrancar.
+
+Cómo se separan los robots, en [knowledge.md](knowledge.md#11-varios-robots-multilaunchpy).
+
 ## Resultados
 
 Por defecto todo va a la carpeta del laberinto (`folder`, `/tmp/maze`):
@@ -148,17 +194,19 @@ Por defecto todo va a la carpeta del laberinto (`folder`, `/tmp/maze`):
 - `results.csv` (argumento `results`): una fila por ejecución con
   `date, algorithm, seed, width, height, difficulty, result, time_s, path_length_m,
   shortest_m, exit_x, exit_y`. `result` es `exit`, `timeout` o `no_start`.
-- `maps/` (argumento `maps`, solo con `slam:=true`): el mapa de SLAM (`.pgm` +
+- `maps/` (argumento `maps`, solo si hay SLAM: con `frontier_explorer` o
+  `slam:=true`): el mapa de SLAM (`.pgm` +
   `.yaml`), una imagen con la diferencia frente al laberinto real (`_diff.png`) y
   las métricas (`_iou.json`).
 
-Para comparar agentes, basta un bucle; cada ejecución añade una fila al mismo CSV:
+Para comparar agentes, basta un bucle; cada ejecución añade una fila al mismo CSV
+(wall_follower y pledge ya van sin SLAM por defecto):
 
 ```bash
 for seed in 1 2 3; do
   for agent in wall_follower pledge; do
     ros2 launch fuga_bringup bringup.launch.py seed:=$seed agent:=$agent \
-      rviz:=false headless:=true rtf:=10 step:=0.005 slam:=false \
+      rviz:=false headless:=true rtf:=10 step:=0.005 \
       results:=$HOME/fuga_results.csv
   done
 done
@@ -200,8 +248,16 @@ Hecho:
   robot vuelve a la casilla de salida.
 - Explorador de fronteras con distancia por camino (BFS), cambio de rumbo cuando el
   objetivo deja de ser frontera, y tests de la detección, el BFS y la elección.
+- Bringup que lanza SLAM, Nav2 y AprilTags según el agente.
+- Varios robots en un Gazebo (`multi.launch.py`), cada uno en su laberinto y su
+  namespace, también con SLAM y Nav2.
 
 Pendiente:
+- Árbitro para varios robots: recibir los offsets de `multi.launch.py` como
+  parámetro y restarlos a la pose real de cada robot.
+- Explorador de fronteras: si su primer goal llega antes de que Nav2 esté activo,
+  Nav2 lo rechaza y la frontera se descarta sin reintentarla. Con varios robots
+  pasa más, porque Nav2 tarda más en arrancar.
 - Explorador de fronteras: tener en cuenta el radio del robot en el BFS (ahora
   puede contar huecos por los que el robot no cabe; Nav2 falla y la frontera se
   descarta).

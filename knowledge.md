@@ -59,7 +59,7 @@ Paquetes del workspace:
 | `fuga_description` | `src/fuga_description` | Robot (xacro), puente Gazebo <-> ROS, RViz, `spawn.launch.py` |
 | `fuga_agents` | `src/fuga_agents` | Agentes que escapan: seguidor de pared y Pledge |
 | `fuga_slam` | `src/fuga_slam` | Parametros y launch de slam_toolbox |
-| `fuga_bringup` | `src/fuga_bringup` | Launch que arranca mundo + robot + SLAM + agente + juez de una vez |
+| `fuga_bringup` | `src/fuga_bringup` | `bringup.launch.py`: mundo + robot + agente + juez de una vez, y SLAM/Nav2/AprilTags si el agente los usa. `multi.launch.py`: N robots en un Gazebo (seccion 11) |
 | `fuga_eval` | `src/fuga_eval` | Juez (`judge_node`): decide si el robot ha salido, en cuanto tiempo y con que recorrido |
 
 Si `maze_export` falla con `maze_gen/maze_generator.hpp: No such file`, falta
@@ -190,20 +190,44 @@ urdf_to_graphviz /tmp/fuga.urdf /tmp/fuga                      # opcional: PDF c
 ### Todo de una vez (recomendado)
 
 ```bash
-ros2 launch fuga_bringup bringup.launch.py                       # laberinto 10x10, robot, SLAM, wall_follower y juez
+ros2 launch fuga_bringup bringup.launch.py                       # laberinto 10x10, robot, wall_follower, AprilTags y juez
 ros2 launch fuga_bringup bringup.launch.py agent:=pledge          # otro agente
 ros2 launch fuga_bringup bringup.launch.py difficulty:=5 seed:=42  # mismo laberinto siempre
-ros2 launch fuga_bringup bringup.launch.py slam:=false            # sin SLAM (agentes N1)
+ros2 launch fuga_bringup bringup.launch.py slam:=true             # con SLAM aunque el agente no lo use (mapa e IoU)
 ros2 launch fuga_bringup bringup.launch.py agent:=none            # sin agente ni juez (teleop)
-ros2 launch fuga_bringup bringup.launch.py nav2:=true agent:=frontier_explorer  # explorar con SLAM + Nav2
+ros2 launch fuga_bringup bringup.launch.py agent:=frontier_explorer  # explorar: lanza SLAM + Nav2 solo
 ros2 launch fuga_bringup bringup.launch.py --show-args            # todos los argumentos
 ```
 
 Argumentos: los de `maze.launch.py` (`folder`, `width`, `height`, `difficulty`,
-`seed`, `start_x`, `start_y`, `rtf`, `step`, `headless`), `rviz` de `spawn.launch.py`, `slam` (por defecto `true`),
-`agent` (`wall_follower` por defecto, `pledge`, `frontier_explorer` o `none`;
-`frontier_explorer` necesita `nav2:=true`), `nav2` (por defecto `false`) y `results` (CSV del juez,
-por defecto `<folder>/results.csv`).
+`seed`, `start_x`, `start_y`, `rtf`, `step`, `headless`), `rviz` de `spawn.launch.py`,
+`agent` (`wall_follower` por defecto, `pledge`, `frontier_explorer` o `none`),
+`slam`, `nav2` y `apriltag` (`auto` por defecto, ver abajo), `detector`
+(`apriltag_ros`, `opencv` o `both`), `results` (CSV del juez, por defecto
+`<folder>/results.csv`) y `maps` (mapas del juez, `<folder>/maps`).
+
+**Que se lanza segun el agente.** `slam`, `nav2` y `apriltag` valen `auto`: se
+lanzan solo si el agente los usa, segun `AGENT_STACKS` en `bringup.launch.py`
+(la misma tabla para `multi.launch.py`):
+
+| Agente | necesita | usa si esta | `auto` lanza |
+|---|---|---|---|
+| `wall_follower`, `pledge` | - | apriltag | apriltag |
+| `frontier_explorer` | slam, nav2 | apriltag | slam, nav2, apriltag |
+| `none` | - | - | nada |
+
+- `necesita`: sin ello no funciona (`frontier_explorer` lee `map` y manda goals a
+  `navigate_to_pose`). Quitarlo con `false` hace fallar el launch con un mensaje.
+- `usa si esta`: todos los agentes miran la TF `exit_tag` (en `FugaAgent`) para
+  salir; sin detector siguen funcionando, pero salen sin ver el tag. Se puede quitar
+  con `apriltag:=false` (a `frontier_explorer` le llega `require_exit_tag: false`).
+- `true` lo fuerza aunque el agente no lo use: `slam:=true` con `wall_follower` para
+  que el juez guarde el mapa y su IoU.
+- `nav2` arrastra `slam` (`STACK_NEEDS`): Nav2 navega sobre el `/map` y la TF
+  `map -> odom` de SLAM. `nav2:=true slam:=false` falla.
+- El log de arranque dice que ha decidido: `Agente wall_follower: apriltag`.
+- Un agente nuevo: anadirlo a `AGENT_STACKS` (si no, el launch falla con
+  `Agente desconocido`).
 `start_x`/`start_y` es la celda de inicio (por defecto `0 0`): el bringup se la pasa
 a `maze2world`, que mide desde ella las distancias de `meta.yaml`, y coloca el robot
 en su centro. Por eso `x`/`y` ya no se pasan a mano en el bringup.
@@ -212,8 +236,9 @@ Orden de arranque dentro del bringup:
 1. `maze.launch.py`: genera el laberinto y, cuando `maze2world` termina, abre Gazebo.
 2. `spawn.launch.py`: arranca a la vez; el nodo `create` repite la peticion a
    Gazebo ("Requesting list of world names") hasta que responde.
-3. `slam.launch.py`: cuando `create` termina, es decir, cuando el robot ya existe.
-   Asi no hay avisos de TF por arrancar antes que el robot.
+3. `slam.launch.py`, `nav2.launch.py` y `apriltag.launch.py` (los que toquen segun
+   el agente): cuando `create` termina, es decir, cuando el robot ya existe. Asi no
+   hay avisos de TF, `/scan` o imagen por arrancar antes que el robot.
 4. Agente y juez: tambien cuando `create` termina, los dos juntos (si `agent` no es
    `none`). Juntos para que el `start_timeout` del juez no corra mientras el agente
    aun no existe. El valor de `agent` va a los dos: al agente para elegir cual crear
@@ -254,6 +279,8 @@ ros2 launch maze_export maze.launch.py            # otra carpeta: folder:=/ruta;
 
 # Terminal 2: con Gazebo ya abierto, mete el robot en la celda de inicio (0.5, 0.5)
 ros2 launch fuga_description spawn.launch.py      # otra posicion: x:=1.5 y:=0.5 (debe coincidir con start de meta.yaml)
+# Otros argumentos de spawn.launch.py (los usa multi.launch.py): robot_name (fuga),
+# keyboard (true), follow_camera (true), bridge_clock (true), headless, rviz
 
 # Terminal 3: mover el robot (Ctrl+C no lo para; mandar velocidad 0)
 ros2 topic pub --once /cmd_vel geometry_msgs/msg/Twist '{linear: {x: 0.2}}'
@@ -278,7 +305,10 @@ el juez apuntaria en el CSV un agente que no es.
 
 Desde la propia ventana de Gazebo, sin ROS: menu de plugins (los tres puntos, arriba
 a la derecha) > **Key Publisher**, hacer clic en la escena y usar las flechas (espacio
-para). Lo hacen los `TriggeredPublisher` del xacro. Ver que llegan las teclas:
+para). Lo hacen los `TriggeredPublisher` del xacro: leen `/keyboard/keypress` (fijo,
+es el topic del Key Publisher) y publican en `/<robot_name>/cmd_vel`. Solo existen
+con `keyboard:=true` (por defecto); `multi.launch.py` los quita, porque todos los
+robots leerian las mismas teclas. Ver que llegan las teclas:
 
 ```bash
 gz topic -e -t /keyboard/keypress             # flechas: 16777234-16777237, espacio: 32
@@ -289,16 +319,23 @@ los dos launch y relanzarlos.
 
 ## 6. Comprobar sensores y puente (con la simulacion corriendo)
 
-El lidar publica en `/lidar` en Gazebo y el puente lo renombra a `/scan` en ROS
-(el nombre que esperan slam_toolbox y nav2).
+En Gazebo todos los topics del robot llevan su nombre delante (`robot_name` del
+xacro, `fuga` por defecto): el lidar publica en `/fuga/lidar` y el puente lo
+renombra a `/scan` en ROS (el nombre que esperan slam_toolbox y nav2). Gazebo no
+tiene namespaces: sin el prefijo, varios robots publicarian todos en `/lidar`.
+
+El puente sale de `config/bridge.yaml`, que es una plantilla: `spawn.launch.py`
+cambia `{robot}` por `robot_name` y escribe el resultado en `/tmp/bridge_<robot>_*.yaml`.
+El lado ROS va con nombres relativos (`scan`, `odom`, `tf`...), asi que dentro de
+un namespace salen como `/r0/scan`; `/clock` es absoluto (seccion 11).
 
 Primero en Gazebo y luego en ROS. Si un topic sale en gz pero no en ROS, falla el
 puente (`spawn.launch.py`); si no sale ni en gz, falla el sensor o falta el sistema
 en el mundo (`Sensors` / `Imu`, los anade `maze_export`).
 
 ```bash
-gz topic -l                                   # lado Gazebo: deben salir /imu y /lidar
-gz topic -e -t /imu -n 1                      # un mensaje directo de Gazebo
+gz topic -l                                   # lado Gazebo: deben salir /fuga/imu y /fuga/lidar
+gz topic -e -t /fuga/imu -n 1                 # un mensaje directo de Gazebo
 
 ros2 topic list                               # lado ROS
 ros2 topic echo /imu --once                   # frame_id: imu_link; parado, linear_acceleration.z ~ 9.8
@@ -335,8 +372,9 @@ Quien publica cada flecha de TF:
 | `base_link -> ruedas` | robot_state_publisher, a partir de `/joint_states` |
 
 `spawn.launch.py` abre RViz con `fuga_description/config/fuga.rviz`: Fixed Frame
-`map`, `Map` (`/map`), `RobotModel`, `TF` y `LaserScan` (`/scan`). **Con `slam:=false`
-no existe `map`**: cambiar el Fixed Frame a `odom` a mano en RViz.
+`map`, `Map` (`/map`), `RobotModel`, `TF` y `LaserScan` (`/scan`). **Sin SLAM (lo
+normal con `wall_follower` y `pledge`) no existe `map`**: cambiar el Fixed Frame a
+`odom` a mano en RViz, o lanzar con `slam:=true`.
 
 **use_sim_time:** todo nodo que se anada (RViz, nav2, SLAM...) debe llevar
 `use_sim_time:=true`. Los mensajes llevan la hora de Gazebo (`/clock`); con la hora
@@ -358,6 +396,11 @@ respecto al de slam_toolbox:
 - `base_frame: base_link`. El de serie es `base_footprint`, que este robot no tiene;
   sin el cambio salen `Message Filter dropping message` y no hay mapa.
 - `max_laser_range: 10.0`, el alcance del lidar del xacro.
+- `scan_topic: scan` y `map_name: map`, relativos. Los de serie (`/scan`, `/map`)
+  son absolutos y no cambian dentro de un namespace (seccion 11).
+- Clave `/**` en vez de `slam_toolbox`: la clave del YAML se compara con el nombre
+  completo del nodo, que en un namespace es `/r0/slam_toolbox`. Solo slam_toolbox
+  carga este fichero, asi que el comodin no afecta a nadie mas.
 - `resolution: 0.05` se deja igual a proposito: coincide con `maze.pgm`
   (20 px por celda de 1 m), asi el IoU no necesita remuestrear.
 
@@ -417,7 +460,7 @@ En un laberinto de 10x10 ninguna de las dos puede pasar de ~9.5 m.
 
 DiffDrive calcula la odometria con la velocidad de las ruedas, no con el movimiento
 real: si el robot empuja un muro o patina, la odometria sigue sumando. Para aislarla:
-`slam:=false`, teleop, y comparar con la verdad tras una recta de 2 m, un giro de
+`agent:=none` (sin SLAM), teleop, y comparar con la verdad tras una recta de 2 m, un giro de
 360 grados y unos segundos empujando un muro.
 
 ## 9. Juez (fuga_eval)
@@ -469,7 +512,8 @@ Adaptador fino entre ROS y la libreria:
 - Arrancarlo a la vez que el agente: la primera pose que recibe es el origen, y
   `start_timeout` (30 s) cuenta desde ella.
 
-**Mapa al terminar** (`save_map`, por defecto `true`; el bringup le pasa `slam`):
+**Mapa al terminar** (`save_map`, por defecto `true`; el bringup le pasa si lanza
+SLAM, ver seccion 5):
 tras escribir el CSV, el juez lanza `map_saver_cli` y luego `map_iou.py --json`
 (seccion 8) y deja en `map_dir` (`/tmp/maze/maps`; en el bringup, argumento `maps`):
 
@@ -484,7 +528,7 @@ tras escribir el CSV, el juez lanza `map_saver_cli` y luego `map_iou.py --json`
 - La verdad es el `maze.yaml` junto a `meta_file`: se compara en el momento, antes
   de que el siguiente bringup regenere `/tmp/maze`.
 - `iou_tolerance` (m, por defecto 0) es el `--tolerance` de `map_iou.py`.
-- Sin `/map` (SLAM caido o `slam:=false` con `save_map:=true`), `map_saver_cli`
+- Sin `/map` (SLAM caido, o el juez lanzado a mano con `save_map:=true` y sin SLAM), `map_saver_cli`
   falla a los ~2 s: log de error y el juez termina igual.
 - El mapa es el ultimo `/map` publicado, que llega cada `map_update_interval`
   (5 s): pueden faltar los ultimos segundos antes de salir.
@@ -500,13 +544,14 @@ ser compatibles (`best_effort` contra `reliable` no conecta y no da error).
 ### Baterias de pruebas
 
 Cada `ros2 launch` vuelve solo cuando el juez termina, asi que basta un bucle. Cada
-ejecucion anade una fila al mismo CSV:
+ejecucion anade una fila al mismo CSV (wall_follower y pledge ya van sin SLAM;
+con `slam:=true` el juez guarda ademas el mapa y su IoU):
 
 ```bash
 for seed in 1 2 3; do
   for agent in wall_follower pledge; do
     ros2 launch fuga_bringup bringup.launch.py seed:=$seed agent:=$agent \
-      rviz:=false headless:=true rtf:=10 step:=0.005 slam:=false \
+      rviz:=false headless:=true rtf:=10 step:=0.005 \
       results:=$HOME/fuga_results.csv
   done
 done
@@ -563,7 +608,7 @@ CPU que frenaba la simulacion acelerada (46 s -> 40 s en la prueba de arriba).
 
 Mandan un goal a Nav2 (por defecto el origen del mapa, la casilla de salida),
 imprimen el feedback y cancelan si la navegacion pasa de 30 s. Con Nav2 activo
-(`nav2:=true agent:=none`):
+(`nav2:=true agent:=none`, que lanza tambien SLAM):
 
 ```bash
 ros2 run fuga_py_navigate_to_pose navigate_to_pose
@@ -614,27 +659,112 @@ Notas del C++ (`NavigateToPoseCpp`):
 - En el goal response el estado siempre es `ACCEPTED`: el resultado final
   (`SUCCEEDED`, `ABORTED`, `CANCELED`) solo se ve en `result_callback`.
 
-## 11. Pendiente
+## 11. Varios robots (multi.launch.py)
+
+N robots en un solo Gazebo, cada uno en su laberinto. Cada robot lanza lo que use
+su agente (misma tabla `AGENT_STACKS` que el bringup, seccion 5):
+
+```bash
+ros2 launch fuga_bringup multi.launch.py n:=3
+ros2 launch fuga_bringup multi.launch.py n:=3 agent:=wall_follower,pledge,frontier_explorer  # uno por robot
+ros2 launch fuga_bringup multi.launch.py n:=2 agent:=frontier_explorer detector:=opencv
+ros2 launch fuga_bringup multi.launch.py n:=3 seed:=42          # el mismo laberinto para todos
+ros2 launch fuga_bringup multi.launch.py n:=2 namespaced:=false # experimento: sin namespaces
+ros2 launch fuga_bringup multi.launch.py --show-args
+```
+
+Argumentos propios: `n` (3), `folder` (`/tmp/maze_multi`), `gap` (12 m),
+`agent` (uno para todos o uno por robot separados por comas), `namespaced` (`true`),
+y los mismos `slam`/`nav2`/`apriltag`/`detector` y de laberinto que el bringup.
+No lanza juez ni RViz: termina con Ctrl+C.
+
+Que hace, en orden:
+1. `maze2world` una vez por robot, en `<folder>/r<i>/` (`maze.sdf`, `meta.yaml`...).
+   Con `seed:=0` cada laberinto sale al azar; con otra `seed` todos son iguales.
+2. Junta los `maze.sdf` en `<folder>/world.sdf`: fisica, plugins y luz del primero,
+   y los modelos de cada uno renombrados (`maze_r0`, `exit_tags_r0`,
+   `ground_plane_r0`...) y desplazados su offset. Solo el primer suelo tiene
+   colision: el plano es infinito y los demas serian coplanares.
+3. Un solo Gazebo con ese mundo y un solo puente de `/clock`.
+4. Por robot, dentro de `GroupAction([PushRosNamespace('r<i>'), SetRemap(...)])`:
+   `spawn.launch.py` con `robot_name:=r<i>` (robot_state_publisher, puente y
+   `create`) y, cuando sale su `create`, SLAM/Nav2/AprilTags y el agente.
+
+**Offsets.** Se calculan solo en `compute_offsets()`: el laberinto *i* empieza en
+x = *i* · (`width` + `gap`). Con ellos se colocan los laberintos y el spawn
+(`start + 0.5 + offset`). `gap` es mayor que el alcance del lidar (10 m) para que un
+robot no vea el laberinto de otro por las salidas. El log los muestra al arrancar
+(`Offsets de los laberintos: r0 (0.0, 0.0), r1 (22.0, 0.0)`). La odometria, SLAM y
+los agentes no los necesitan (todo nace en el spawn de cada robot); la pose real
+(`/r<i>/ground_truth/pose`) si va en coordenadas del mundo: un arbitro tiene que
+restar el offset antes de compararla con el `meta.yaml` del robot.
+
+**Que separa a los robots** (cada trampa, con su arreglo):
+
+| Trampa | Arreglo |
+|---|---|
+| Gazebo no tiene namespaces: con `<topic>lidar</topic>` todos publican en `/lidar` | `robot_name` en el xacro delante de cada topic (`r0/lidar`) y `{robot}` en la plantilla del puente |
+| `/tf` y `/tf_static` son nombres absolutos: el namespace no los cambia y todos los arboles se mezclarian | `SetRemap('/tf' -> 'tf')` y `'/tf_static' -> 'tf_static'` en el grupo de cada robot; vale tambien para los nodos de los launches incluidos (slam_toolbox no remapea tf por su cuenta) |
+| Topics absolutos en codigo o YAML (`/scan`, `/map`, `/odom`, `/camera/image_raw`) | Relativos: SLAM, `nav2_params.yaml`, `apriltag.launch.py` y `apriltag_finder.cpp` |
+| Claves de YAML por nombre de nodo (`slam_toolbox:`) no casan con `/r0/slam_toolbox` | `/**` en el de SLAM; a Nav2 se le pasa `namespace:=r0` y `navigation_launch.py` mete los parametros bajo esa clave |
+| `/clock`: relativo saldria como `/r0/clock`, pero `use_sim_time` lo lee en `/clock` | Absoluto en la plantilla del puente y un solo puente de clock (`bridge_clock:=false` en cada spawn) |
+| Teclado: el Key Publisher publica siempre en `/keyboard/keypress` | `keyboard:=false` en cada spawn |
+| Nombre del modelo: `/model/fuga/pose`, `follow` de la camara | `entity_name` = `robot_name`; `follow_camera:=false` |
+
+Lo que devuelve un event handler no hereda el namespace del grupo donde se
+registro: por eso lo que arranca al salir `create` va en su propio grupo con
+`PushRosNamespace` y `SetRemap`. Cada robot espera a **su** `create`, que se
+reconoce por `expanded_node_namespace` (`/r0`).
+
+**Experimento** (`namespaced:=false`): mismos robots, sin namespace ni remap. Se ve
+el choque: `/scan` con 2 publishers, `/tf` con 4 y nodos con el mismo nombre
+(`WARNING: ... nodes in the graph that share an exact name`). Sin namespaces todos
+los `create` son iguales, asi que lo de despues de `create` se arranca enseguida.
+
+Comprobar con la simulacion corriendo:
+
+```bash
+ros2 topic list | grep /r1/                           # scan, odom, tf, map (con SLAM)...
+ros2 node list                                        # /r0/wall_follower, /r1/slam_toolbox...
+ros2 topic echo --once /r1/ground_truth/pose          # x ~ offset de r1 + posicion en su laberinto
+gz topic -l | grep r1/                                # lado Gazebo: /r1/lidar, /r1/odom...
+# tf2_echo escucha /tf: remapearlo al del robot
+ros2 run tf2_ros tf2_echo odom base_link --ros-args -r /tf:=/r0/tf -r /tf_static:=/r0/tf_static
+# RViz de un robot: lo mismo
+rviz2 --ros-args -r /tf:=/r0/tf -r /tf_static:=/r0/tf_static -p use_sim_time:=true
+```
+
+Coste: cada robot con `frontier_explorer` lleva su slam_toolbox y su Nav2 completo.
+Con dos, Nav2 tarda mas en activarse (ver Pendiente).
+
+## 12. Pendiente
 
 - `package.xml`: rellenar `<description>` en `fuga_description`, `fuga_agents`,
   `fuga_slam` y `fuga_eval`, y `<license>` en `maze_export` (siguen con TODO).
 - Probar el bringup con agente + juez de principio a fin en Gazebo (seccion 9).
 - Tests gtest de `fuga_eval_lib`: solo hay `test/test_map_capture.cpp`; faltan
   `Judge`, `PathLength`, `csv` y `meta`.
-- Tamano de celda (1 m) duplicado: `kCell` en `maze_export/export.hpp` y el `+ 0.5`
-  con que `bringup.launch.py` pasa de `start_x`/`start_y` a la posicion del spawn.
-  Si cambia, tocar los dos (o que el launch lo lea de un sitio comun).
-- Avisos de flake8 previos: E122 (sangria) en `spawn.launch.py:75` (el `]))` de
-  `follow_camera`), que hace fallar el test de `fuga_description`, y D403 en el
-  docstring de `include()` de `bringup.launch.py` (primera palabra en minuscula).
+- Tamano de celda (1 m) duplicado: `kCell` en `maze_export/export.hpp`, el `+ 0.5`
+  con que `bringup.launch.py` pasa de `start_x`/`start_y` a la posicion del spawn y
+  `CELL` en `multi.launch.py`. Si cambia, tocar los tres (o que los launch lo lean
+  de un sitio comun).
+- Avisos de flake8 previos en `bringup.launch.py`: I100 (orden de imports), D403 en
+  el docstring de `include()` (primera palabra en minuscula) y D401 en los de
+  `is_create()` y `gz_running()`.
 - Diagnosticar la deriva de la odometria (seccion 8).
-- RViz: un `.rviz` para `slam:=false` con Fixed Frame `odom`.
+- RViz: un `.rviz` para cuando no hay SLAM, con Fixed Frame `odom`.
 - Nav2: `fuga_nav` (parametros en `config/nav2_params.yaml`, copia de los de
-  `nav2_bringup` con radio 0.16 m y `min_height` 0.05 en `collision_monitor`) y
-  `nav2:=true` en el bringup, junto con `agent:=none`. Falta ajustar velocidades y
-  costmaps a las celdas de 1 m. Clientes de `NavigateToPose` en Python
-  (`fuga_py_navigate_to_pose`) y C++ (`fuga_cpp_navigate_to_pose`, N5), ver
-  seccion 10.
+  `nav2_bringup` con radio 0.16 m y `min_height` 0.05 en `collision_monitor`).
+  Falta ajustar velocidades y costmaps a las celdas de 1 m. Clientes de
+  `NavigateToPose` en Python (`fuga_py_navigate_to_pose`) y C++
+  (`fuga_cpp_navigate_to_pose`, N5), ver seccion 10.
+- Arbitro para varios robots: recibir los offsets de `multi.launch.py` como
+  parametro y restarlos a `/r<i>/ground_truth/pose` (seccion 11).
+- `frontier_explorer`: si su primer goal llega antes de que Nav2 este activo
+  (`Action server is inactive. Rejecting the goal`), la frontera se descarta y no
+  se reintenta; el robot se queda parado si era la unica. Pasa sobre todo con varios
+  robots. Arreglo: esperar a que Nav2 este activo o no descartar la frontera cuando
+  el goal se rechaza.
 - `base_footprint` (en el suelo, hijo de `base_link`) existe porque
   `collision_monitor` y `docking_server` de Nav2 lo usan por defecto. Sin el,
   `collision_monitor` no deja pasar ninguna velocidad a `/cmd_vel`.
