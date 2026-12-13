@@ -171,6 +171,14 @@ void fuga_eval::ArbiterNode::publish_markers(const RaceStatus & status)
   markers_pub_->publish(markers);
 }
 
+void fuga_eval::ArbiterNode::exit_after_failure()
+{
+  // As in the judge: exit instead of staying alive unconfigured (race.launch.py
+  // closes when the arbiter exits), once this transition has finished
+  failed_ = true;
+  exit_timer_ = create_wall_timer(std::chrono::seconds(0), [] {rclcpp::shutdown();});
+}
+
 // Configure: one judge per robot with its maze. Nothing is judged yet
 fuga_eval::ArbiterNode::CallbackReturn fuga_eval::ArbiterNode::on_configure(
   const rclcpp_lifecycle::State &)
@@ -187,6 +195,7 @@ fuga_eval::ArbiterNode::CallbackReturn fuga_eval::ArbiterNode::on_configure(
     RCLCPP_ERROR(
       get_logger(), "robots, algorithms, meta_files, offsets_x y offsets_y tienen que tener "
       "el mismo numero de elementos, al menos uno");
+    exit_after_failure();
     return CallbackReturn::FAILURE;
   }
 
@@ -204,6 +213,7 @@ fuga_eval::ArbiterNode::CallbackReturn fuga_eval::ArbiterNode::on_configure(
     } catch (const std::exception & e) {
       RCLCPP_ERROR(get_logger(), "No se pudo leer %s: %s", meta_files[i].c_str(), e.what());
       robots_.clear();
+      exit_after_failure();
       return CallbackReturn::FAILURE;
     }
     robots_.push_back(
@@ -264,7 +274,8 @@ fuga_eval::ArbiterNode::CallbackReturn fuga_eval::ArbiterNode::on_cleanup(
 int main(int argc, char ** argv)
 {
   rclcpp::init(argc, argv);
-  rclcpp::spin(std::make_shared<fuga_eval::ArbiterNode>()->get_node_base_interface());
+  const auto node = std::make_shared<fuga_eval::ArbiterNode>();
+  rclcpp::spin(node->get_node_base_interface());
   rclcpp::shutdown();
-  return 0;
+  return node->failed() ? 1 : 0;
 }

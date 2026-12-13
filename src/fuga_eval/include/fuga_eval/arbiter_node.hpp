@@ -31,6 +31,7 @@ public:
   using MarkerArray = visualization_msgs::msg::MarkerArray;
 
   ArbiterNode();
+  bool failed() const {return failed_;}  // configure failed: exit code 1
 
 private:
   struct Robot
@@ -47,6 +48,10 @@ private:
   std::vector<Robot> robots_;
   rclcpp_lifecycle::LifecyclePublisher<RaceStatus>::SharedPtr status_pub_;
   rclcpp_lifecycle::LifecyclePublisher<MarkerArray>::SharedPtr markers_pub_;
+
+  bool failed_ = false;
+  rclcpp::TimerBase::SharedPtr exit_timer_;
+  void exit_after_failure();
 
   void on_pose(std::size_t i, const PoseStamped & msg);
   void publish_status();

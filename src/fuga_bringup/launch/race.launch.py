@@ -23,8 +23,8 @@ from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (DeclareLaunchArgument, EmitEvent, ExecuteProcess,
                             LogInfo, OpaqueFunction, RegisterEventHandler,
-                            SetLaunchConfiguration)
-from launch.event_handlers import OnProcessStart
+                            SetLaunchConfiguration, Shutdown)
+from launch.event_handlers import OnProcessExit, OnProcessStart
 from launch.events import matches_action
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import LifecycleNode, Node
@@ -39,6 +39,16 @@ _spec = importlib.util.spec_from_file_location(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), 'multi.launch.py'))
 multi = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(multi)
+
+
+def check_namespaced(context):
+    """Falla si namespaced:=false.
+
+    Sin namespaces todos publican en /ground_truth/pose, y el arbitro, que
+    escucha /r<i>/ground_truth/pose, esperaria para siempre
+    """
+    if LaunchConfiguration('namespaced', default='true').perform(context).lower() != 'true':
+        raise RuntimeError('race.launch.py necesita namespaced:=true')
 
 
 def generate_launch_description():
@@ -123,6 +133,11 @@ def generate_launch_description():
             RegisterEventHandler(OnProcessStart(
                 target_action=node,
                 on_start=[transition(Transition.TRANSITION_CONFIGURE)])),
+            # El arbitro solo sale si falla (p. ej. un meta.yaml roto): sin el no
+            # hay carrera, y los robots esperarian la salida para siempre
+            RegisterEventHandler(OnProcessExit(
+                target_action=node,
+                on_exit=[Shutdown(reason='el arbitro ha terminado')])),
             RegisterEventHandler(OnStateTransition(
                 target_lifecycle_node=node, goal_state='inactive',
                 entities=[OpaqueFunction(function=on_configured)])),
@@ -143,6 +158,8 @@ def generate_launch_description():
         # El explorador no se mueve hasta que Nav2 esta activo, y eso tarda
         DeclareLaunchArgument('start_timeout', default_value='60.0',
                               description='s que tiene cada robot para empezar a moverse'),
+        # Antes que multi: asi falla sin generar laberintos ni abrir Gazebo
+        OpaqueFunction(function=check_namespaced),
         *multi.generate_launch_description().entities,
         OpaqueFunction(function=arbiter),
     ])

@@ -18,6 +18,7 @@ class JudgeNode : public rclcpp_lifecycle::LifecycleNode
 {
 public:
   JudgeNode();
+  bool failed() const {return failed_;}  // configure failed: exit code 1
 
 private:
   std::unique_ptr<Judge> judge_;
@@ -29,6 +30,9 @@ private:
   double iou_tolerance_ = 0.0;
 
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr subscription_;
+  bool failed_ = false;
+  rclcpp::TimerBase::SharedPtr exit_timer_;
+  void exit_after_failure();
 
   void callback(const geometry_msgs::msg::PoseStamped & msg);
   // map_saver_cli + map_iou.py. Bloquea unos segundos; no lanza excepciones

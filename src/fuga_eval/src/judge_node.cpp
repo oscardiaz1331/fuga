@@ -124,13 +124,23 @@ std::string fuga_eval::JudgeNode::run_and_read(const std::string & command, bool
   return out;
 }
 
+void fuga_eval::JudgeNode::exit_after_failure()
+{
+  // Without this the process stays alive in unconfigured, and the bringup, which
+  // closes when the judge exits, would never close. Not shutdown() right here: the
+  // transition is still running and needs the context to finish
+  failed_ = true;
+  exit_timer_ = create_wall_timer(std::chrono::seconds(0), [] {rclcpp::shutdown();});
+}
+
 // Configure: load the maze and build the judge. Nothing is judged yet
 fuga_eval::CallbackReturn fuga_eval::JudgeNode::on_configure(const rclcpp_lifecycle::State &)
 {
   try {
     meta_ = load_meta(meta_file_);
   } catch (const std::exception & e) {
-    RCLCPP_ERROR(get_logger(), "No se pudo leer %s: %s", meta_file_.c_str(), e.what());
+    RCLCPP_FATAL(get_logger(), "No se pudo leer %s: %s", meta_file_.c_str(), e.what());
+    exit_after_failure();
     return fuga_eval::CallbackReturn::FAILURE;
   }
   fuga_eval::JudgeConfig config;
@@ -181,9 +191,11 @@ int main(int argc, char ** argv)
   rclcpp::init(argc, argv);
   int code = 0;
   try {
-    rclcpp::spin(std::make_shared<fuga_eval::JudgeNode>()->get_node_base_interface());
+    const auto node = std::make_shared<fuga_eval::JudgeNode>();
+    rclcpp::spin(node->get_node_base_interface());
+    code = node->failed() ? 1 : 0;
   } catch (const std::exception & e) {
-    // P. ej. meta.yaml no existe o esta mal formado (lo lanza load_meta)
+    // P. ej. un parametro con el tipo equivocado (meta_file:=3)
     RCLCPP_FATAL(rclcpp::get_logger("judge"), "%s", e.what());
     code = 1;
   }
