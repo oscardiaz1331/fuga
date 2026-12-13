@@ -21,6 +21,7 @@ find_package(fuga_cpp_navigate_to_pose REQUIRED)
 find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(fuga_interfaces REQUIRED)
+find_package(ament_index_cpp REQUIRED)
 
 # Deteccion de fronteras: sin dependencias de ROS, en su propia libreria para poder testearla
 add_library(fuga_frontiers STATIC src/frontiers.cpp)
@@ -45,6 +46,32 @@ target_link_libraries(fuga_agents PUBLIC
   tf2_ros::tf2_ros
   ${fuga_interfaces_TARGETS})
 
+# Observation of the learned policy: no ROS, no ONNX Runtime, always built and tested
+add_library(fuga_policy_observation STATIC src/policy_observation.cpp)
+target_include_directories(fuga_policy_observation PUBLIC include)
+target_link_libraries(fuga_agents PUBLIC fuga_policy_observation)
+
+# policy_agent (N9) needs ONNX Runtime, which is not in apt nor rosdep: unpack the
+# release tarball (onnxruntime-linux-x64-<v>.tgz) and point ONNXRUNTIME_ROOT at it.
+# Without it the rest builds as before (CI) and policy_agent is left out
+set(ONNXRUNTIME_ROOT "$ENV{HOME}/.local/onnxruntime" CACHE PATH "Unpacked ONNX Runtime")
+find_path(ONNXRUNTIME_INCLUDE_DIR onnxruntime_cxx_api.h HINTS ${ONNXRUNTIME_ROOT}/include)
+find_library(ONNXRUNTIME_LIBRARY onnxruntime HINTS ${ONNXRUNTIME_ROOT}/lib)
+if(ONNXRUNTIME_INCLUDE_DIR AND ONNXRUNTIME_LIBRARY)
+  add_library(fuga_policy_model STATIC src/policy_model.cpp)
+  target_include_directories(fuga_policy_model PUBLIC include ${ONNXRUNTIME_INCLUDE_DIR})
+  target_link_libraries(fuga_policy_model PUBLIC ${ONNXRUNTIME_LIBRARY} fuga_policy_observation)
+  target_sources(fuga_agents PRIVATE src/policy_agent.cpp)
+  target_compile_definitions(fuga_agents PRIVATE FUGA_HAS_ONNXRUNTIME)
+  target_link_libraries(fuga_agents PUBLIC fuga_policy_model ament_index_cpp::ament_index_cpp)
+  # libonnxruntime.so lives outside /usr: keep its folder in the installed binary's RPATH
+  set_target_properties(fuga_agents PROPERTIES INSTALL_RPATH_USE_LINK_PATH TRUE)
+  install(DIRECTORY models DESTINATION share/${PROJECT_NAME})
+else()
+  message(WARNING "ONNX Runtime not found in ONNXRUNTIME_ROOT=${ONNXRUNTIME_ROOT}: "
+    "building without policy_agent")
+endif()
+
 install(TARGETS fuga_agents RUNTIME DESTINATION lib/${PROJECT_NAME})
 
 
@@ -62,6 +89,15 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_frontiers test/test_frontiers.cpp)
   target_link_libraries(test_frontiers fuga_frontiers)
+  ament_add_gtest(test_policy_observation test/test_policy_observation.cpp)
+  target_link_libraries(test_policy_observation fuga_policy_observation)
+  if(TARGET fuga_policy_model)
+    # The C++ model against the PyTorch logits written by export_onnx.py
+    ament_add_gtest(test_policy_parity test/test_policy_parity.cpp)
+    target_link_libraries(test_policy_parity fuga_policy_model)
+    target_compile_definitions(test_policy_parity PRIVATE
+      FUGA_MODELS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/models")
+  endif()
 endif()
 
 ament_package()

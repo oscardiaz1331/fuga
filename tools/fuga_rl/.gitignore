@@ -1,0 +1,4 @@
+mazes/
+runs/
+runs_train.log
+.venv/

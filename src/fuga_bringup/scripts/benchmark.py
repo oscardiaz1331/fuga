@@ -47,8 +47,9 @@ def stop(proc):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('--seeds', type=int, default=17, help='semillas 0..N-1')
-    parser.add_argument('--first-seed', type=int, default=0)
+    parser.add_argument('--seeds', type=int, default=17, help='semillas first_seed..first_seed+N-1')
+    # seed 0 = una al azar en maze2world (cada robot tendria otro laberinto)
+    parser.add_argument('--first-seed', type=int, default=1)
     parser.add_argument('--difficulties', default='10,5,0',
                         help='10 = laberinto perfecto; menos = bucles e islas')
     parser.add_argument('--size', type=int, default=6, help='celdas por lado')
@@ -71,8 +72,8 @@ def main():
             if (s, int(d), args.size, args.size) not in done]
     print('%d carreras pendientes -> %s' % (len(todo), out), flush=True)
 
-    # Tiempo de reloj maximo: arranque + timeout de simulacion con margen (rtf < 1)
-    wall_limit = 180 + 2 * args.timeout / float(args.rtf)
+    # Tiempo de reloj maximo: arranque + timeout simulado con margen (con carga el rtf baja a ~0.3)
+    wall_limit = 180 + 4 * args.timeout / float(args.rtf)
     for i, (seed, difficulty) in enumerate(todo, 1):
         cmd = ['ros2', 'launch', 'fuga_bringup', 'race.launch.py',
                'n:=%d' % len(agents), 'agent:=' + ','.join(agents),

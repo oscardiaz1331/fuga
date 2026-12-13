@@ -1,0 +1,41 @@
+[project]
+name = "fuga-rl"
+version = "0.1.0"
+description = "2D maze environment (gymnasium) and PPO training for the fuga policy agent (N9)"
+requires-python = ">=3.12"
+dependencies = [
+    "gymnasium>=1.0",
+    "numpy>=1.26",
+    "stable-baselines3>=2.4",
+    "sb3-contrib>=2.4",
+    "torch>=2.4",
+    "onnx>=1.16",
+    "onnxruntime>=1.20",
+    "onnxscript>=0.1",
+    "pyyaml>=6.0",
+    "pillow>=10.0",
+    "matplotlib>=3.8",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.0"]
+
+# CPU build of PyTorch: the policy is a tiny MLP + LSTM, the GPU adds nothing and
+# the CUDA wheels are ~10x bigger
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]
+# With ROS sourced, PYTHONPATH brings ROS pytest plugins that need ROS-only modules (lark)
+addopts = "-p no:launch_testing -p no:launch_ros"

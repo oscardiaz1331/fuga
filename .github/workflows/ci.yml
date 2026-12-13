@@ -23,3 +23,15 @@ jobs:
             maze_gen maze_export fuga_interfaces fuga_description fuga_slam
             fuga_nav fuga_perception fuga_cpp_navigate_to_pose
             fuga_py_navigate_to_pose fuga_agents fuga_eval fuga_bringup
+
+  # Entorno de gymnasium y export a ONNX (N9): Python puro con uv, sin ROS
+  fuga_rl:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: tools/fuga_rl
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync --locked
+      - run: uv run pytest

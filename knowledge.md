@@ -780,11 +780,15 @@ ros2 launch fuga_bringup race.launch.py n:=2 width:=3 height:=3 headless:=true b
 ```
 
 `multi.launch.py` (seccion 11) mas el arbitro. Argumentos propios: `timeout` (600 s),
-`start_timeout` (60 s) y `bag` (`true`). No se cierra al terminar: Ctrl+C.
+`start_timeout` (60 s), `bag` (`true`), `results` (CSV, vacio = no escribe) y
+`exit_on_finish` (`false`: sigue abierto al terminar, Ctrl+C).
 
 **Mensajes** (`fuga_interfaces`):
 - `RobotResult`: `name`, `algorithm`, `state` (`WAITING`, `RUNNING`, `EXIT`,
-  `TIMEOUT`, `NO_START`), `time_s`, `path_length_m` y `rank`.
+  `TIMEOUT`, `NO_START`), `time_s`, `path_length_m`, `rank` y `coverage`. Al
+  cambiar un mensaje hay que recompilar todos los paquetes que lo usan
+  (`--packages-above fuga_interfaces`): si no, el que quedo con el layout viejo
+  revienta al recibirlo (`free(): invalid pointer`).
 - `RaceStatus`: `header`, `state` (`WAITING`, `RUNNING`, `FINISHED`) y
   `RobotResult[] robots`, en el orden del parametro `robots`.
 - Paquete solo de interfaces: `rosidl_generate_interfaces` en el CMake y
@@ -854,12 +858,64 @@ ros2 topic echo /race_status fuga_interfaces/msg/RaceStatus   # con el tipo: aun
 rviz2 -d $(ros2 pkg prefix fuga_bringup)/share/fuga_bringup/rviz/race.rviz
 ```
 
-## 13. Pendiente
+## 13. Benchmark (benchmark.py)
+
+```bash
+ros2 run fuga_bringup benchmark.py --seeds 17 --difficulties 10,5,0 --out docs/benchmark/races.csv
+ros2 run fuga_bringup plot_benchmark.py docs/benchmark/races.csv   # -> races.md y races.png
+```
+
+- Una carrera por (semilla, dificultad) con `race.launch.py headless:=true bag:=false
+  exit_on_finish:=true results:=<csv>`. Semillas desde 1: con `seed:=0` maze2world
+  elige una al azar *para cada robot* y cada uno corre en un laberinto distinto.
+- El arbitro escribe una fila por robot al terminar (`results_file`; cabecera en
+  `race_csv_header()`) y, con `exit_when_finished`, sale con un timer de 0 s; el
+  `OnProcessExit` del arbitro cierra todo el launch.
+- Reanudable: salta las combinaciones que ya tienen filas en el CSV. Una carrera
+  colgada (limite de reloj: 180 s + 4 x timeout) se mata con todo su grupo de
+  procesos (`start_new_session=True` + `os.killpg`) y se repite al reanudar.
+- **Cobertura** (`CellCoverage`, `coverage.hpp`): fraccion de celdas de 1 m en las
+  que ha estado el robot, con la pose real de Gazebo. Va en `RobotResult.coverage`.
+- **Memoria:** una carrera de 3 robots con SLAM y Nav2 usa ~3 GB y Gazebo varios
+  nucleos. No entrenar ni compilar a la vez: con poca CPU el rtf cae y con poca RAM
+  WSL se cae entero.
+- **CI** (`.github/workflows/ci.yml`): `ros-tooling/setup-ros` + `action-ros-ci`
+  en un contenedor `ubuntu:noble`, compila y pasa los tests de todos los paquetes.
+  Sin ONNX Runtime, `fuga_agents` compila sin `policy_agent`.
+- **Dockerfile:** `FROM ros:jazzy`, `rosdep install` con solo los `package.xml`
+  (capa cacheable), compila y pasa los tests al construir la imagen.
+
+## 14. Agente que aprende (tools/fuga_rl + policy_agent)
+
+Explicacion larga en `docs/09_agente_que_aprende.md`. Resumen:
+
+- `tools/fuga_rl` es un proyecto Python con `uv` (`COLCON_IGNORE`: colcon no lo ve).
+  Torch de CPU (indice `pytorch-cpu` en `pyproject.toml`). Con ROS sourced, el
+  `PYTHONPATH` mete plugins de pytest de ROS: `addopts` los desactiva.
+- Entorno `FugaMazeEnv` (gymnasium): 36 rayos (cada 10 grados desde -pi, hasta 4 m),
+  sin y cos del yaw relativo al inicio, 5 acciones discretas (v, w) cada 0,1 s.
+  Rayos por pasos de 2 cm sobre la rejilla del PGM; choque = el centro cae en los
+  muros dilatados con el radio del robot (0,15 m); al chocar se desliza por el muro.
+- Contrato con C++ (`policy_observation.hpp`): `N_RAYS`, `MAX_RANGE`, `DT` y
+  `ACTIONS` escritos en los dos lados. El C++ coge el rayo del scan mas cercano a
+  cada angulo; el lidar va de -pi a pi con 360 muestras (los extremos coinciden),
+  asi que no se puede envolver con modulo n.
+- `policy_agent` hereda de `FugaAgent` (espera la salida y hace la maniobra del tag).
+  `PolicyModel` (ONNX Runtime) guarda `(h, c)` entre pasos. Timer con el reloj del
+  nodo: con `use_sim_time` va en tiempo simulado.
+- ONNX Runtime: tarball oficial en `~/.local/onnxruntime` (su `onnxruntimeConfig.cmake`
+  apunta a carpetas que no existen: se usa `find_path`/`find_library`).
+  `INSTALL_RPATH_USE_LINK_PATH` para que el binario instalado lo encuentre.
+- `torch.onnx.export(..., dynamo=False)`: el exportador antiguo da un aviso de
+  obsoleto pero exporta la LSTM sin problemas.
+
+## 15. Pendiente
 
 - `package.xml`: rellenar `<description>` en `fuga_description`, `fuga_agents`,
   `fuga_slam` y `fuga_eval`, y `<license>` en `maze_export` (siguen con TODO).
 - Tests gtest de `fuga_eval_lib`: hay `test_judge.cpp`, `test_ranking.cpp` y
-  `test_map_capture.cpp`; faltan `PathLength`, `csv` y `meta`.
+  `test_map_capture.cpp`, `test_coverage.cpp` y `test_csv.cpp`; faltan `PathLength`
+  y `meta`.
 - Tamano de celda (1 m) duplicado: `kCell` en `maze_export/export.hpp`, el `+ 0.5`
   con que `bringup.launch.py` pasa de `start_x`/`start_y` a la posicion del spawn y
   `CELL` en `multi.launch.py`. Si cambia, tocar los tres (o que los launch lo lean
@@ -871,8 +927,7 @@ rviz2 -d $(ros2 pkg prefix fuga_bringup)/share/fuga_bringup/rviz/race.rviz
   Falta ajustar velocidades y costmaps a las celdas de 1 m. Clientes de
   `NavigateToPose` en Python (`fuga_py_navigate_to_pose`) y C++
   (`fuga_cpp_navigate_to_pose`, N5), ver seccion 10.
-- Carrera (seccion 12): cerrarse sola al terminar (para el benchmark de N8); en
-  RViz, ademas de los textos, los laberintos y los robots; nombres cortos de agente
+- Carrera (seccion 12): en RViz, ademas de los textos, los laberintos y los robots; nombres cortos de agente
   (`wall`, `explorer`); vista en RViz de un robot con SLAM dentro de la carrera.
 - `frontier_explorer`: si Nav2 no llega a activarse nunca, reintenta el mismo goal
   cada tick sin rendirse.
