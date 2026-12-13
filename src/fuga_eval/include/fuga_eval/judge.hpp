@@ -55,6 +55,8 @@ public:
   // antes y despues, vacio
   std::optional<Outcome> update(double t, Point p);
   bool finished() const {return state_ == State::kFinished;}
+  // Has moved away from its first pose (or finished)
+  bool started() const {return state_ != State::kWaiting;}
 
 private:
   enum class State { kWaiting, kRunning, kFinished };

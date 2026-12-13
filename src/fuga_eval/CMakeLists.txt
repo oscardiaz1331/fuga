@@ -15,6 +15,8 @@ find_package(rclcpp REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(yaml-cpp REQUIRED)
 find_package(rclcpp_lifecycle REQUIRED)
+find_package(fuga_interfaces REQUIRED)
+find_package(visualization_msgs REQUIRED)
 
 # Logica del juez sin ROS (maquina de estados, meta.yaml, CSV), separada del
 # nodo para poder probarla con gtest sin lanzar nada
@@ -24,7 +26,8 @@ add_library(fuga_eval_lib
   src/judge.cpp
   src/map_capture.cpp
   src/meta.cpp
-  src/path_length.cpp)
+  src/path_length.cpp
+  src/ranking.cpp)
 target_include_directories(fuga_eval_lib PUBLIC include)
 target_link_libraries(fuga_eval_lib PUBLIC yaml-cpp::yaml-cpp)
 
@@ -32,7 +35,17 @@ target_link_libraries(fuga_eval_lib PUBLIC yaml-cpp::yaml-cpp)
 add_executable(judge_node src/judge_node.cpp)
 target_link_libraries(judge_node PRIVATE fuga_eval_lib rclcpp::rclcpp geometry_msgs::geometry_msgs rclcpp_lifecycle::rclcpp_lifecycle)
 
-install(TARGETS judge_node RUNTIME DESTINATION lib/${PROJECT_NAME})
+# Arbitro de carreras: un Judge por robot, publica la clasificacion
+add_executable(arbiter_node src/arbiter_node.cpp)
+target_link_libraries(arbiter_node PRIVATE
+  fuga_eval_lib
+  rclcpp::rclcpp
+  rclcpp_lifecycle::rclcpp_lifecycle
+  geometry_msgs::geometry_msgs
+  visualization_msgs::visualization_msgs
+  ${fuga_interfaces_TARGETS})
+
+install(TARGETS judge_node arbiter_node RUNTIME DESTINATION lib/${PROJECT_NAME})
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
@@ -48,6 +61,8 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_map_capture test/test_map_capture.cpp)
   target_link_libraries(test_map_capture fuga_eval_lib)
+  ament_add_gtest(test_ranking test/test_ranking.cpp)
+  target_link_libraries(test_ranking fuga_eval_lib)
 endif()
 
 ament_package()
