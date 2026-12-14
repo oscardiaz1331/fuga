@@ -2,3 +2,4 @@ mazes/
 runs/
 runs_train.log
 .venv/
+.venv-cuda/

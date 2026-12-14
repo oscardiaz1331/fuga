@@ -5,7 +5,7 @@ import time
 from launch import LaunchDescription
 from launch.actions import (DeclareLaunchArgument, IncludeLaunchDescription,
                             LogInfo, OpaqueFunction, RegisterEventHandler,
-                            Shutdown)
+                            SetLaunchConfiguration, Shutdown)
 from launch.event_handlers import OnProcessExit
 import launch.logging
 from launch.launch_description_sources import PythonLaunchDescriptionSource
@@ -185,6 +185,7 @@ def generate_launch_description():
     spawn = include('fuga_description', 'spawn.launch.py',
                     {**{name: LaunchConfiguration(name) for name in spawn_args},
                      'headless': LaunchConfiguration('headless'),
+                     'rviz_frame': LaunchConfiguration('rviz_frame'),
                      'x': PythonExpression([LaunchConfiguration('start_x'), ' + 0.5']),
                      'y': PythonExpression([LaunchConfiguration('start_y'), ' + 0.5'])})
 
@@ -208,8 +209,12 @@ def generate_launch_description():
         # fuerce con slam:=/nav2:=/apriltag:=
         agent_name = agent.perform(context)
         stacks = resolve_stacks(agent_name, context)
-        actions = [maze, spawn, cleanup, LogInfo(msg='Agente %s: %s' % (
-            agent_name, ', '.join(s for s in STACKS if s in stacks) or 'sin extras'))]
+        # RViz en map solo si SLAM lo publica; si no, en odom (siempre existe)
+        rviz_frame = 'map' if 'slam' in stacks else 'odom'
+        actions = [SetLaunchConfiguration('rviz_frame', rviz_frame),
+                   maze, spawn, cleanup, LogInfo(msg='Agente %s: %s' % (
+                       agent_name,
+                       ', '.join(s for s in STACKS if s in stacks) or 'sin extras'))]
 
         # 3) SLAM, Nav2 y AprilTags cuando el robot ya existe (sale el nodo
         # create). Antes no habria TF odom -> base_link, /scan ni imagen y

@@ -37,11 +37,13 @@ def main():
     parser.add_argument('--save-every', type=int, default=500_000)
     parser.add_argument('--resume', help='model.zip to continue training from')
     parser.add_argument('--seed', type=int, default=0)
+    parser.add_argument('--threads', type=int, default=2,
+                        help='torch CPU threads: 2 suit the LSTM, the attention wants more')
     parser.add_argument('--attention', action='store_true',
                         help='v4: windowed attention (PPO) instead of the LSTM')
     args = parser.parse_args()
 
-    torch.set_num_threads(2)  # Tiny network: more threads only add overhead
+    torch.set_num_threads(args.threads)
     mazes = load_pool(args.mazes)
     # One process: stepping is cheap next to the LSTM update, and 16 subprocesses
     # with torch each would take ~3 GB of RAM
@@ -52,10 +54,13 @@ def main():
     if args.resume:
         model = algo.load(args.resume, env=env)
     elif args.attention:
-        # Same settings as the LSTM below: only the network differs
+        # Same settings as the LSTM below: only the network differs. Also one
+        # transformer for the actor and another for the critic, as RecurrentPPO has
+        # two LSTMs (shared_lstm=False): shared, the critic learnt nothing
         model = PPO('MlpPolicy', env, n_steps=64, batch_size=1024, n_epochs=4, gamma=0.995,
                     gae_lambda=0.95, ent_coef=0.01, learning_rate=3e-4,
                     policy_kwargs={'features_extractor_class': WindowAttention,
+                                   'share_features_extractor': False,
                                    'net_arch': {'pi': [64], 'vf': [64]}},
                     seed=args.seed, verbose=1)
     else:

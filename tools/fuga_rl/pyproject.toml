@@ -8,7 +8,6 @@ dependencies = [
     "numpy>=1.26",
     "stable-baselines3>=2.4",
     "sb3-contrib>=2.4",
-    "torch>=2.4",
     "onnx>=1.16",
     "onnxruntime>=1.20",
     "onnxscript>=0.1",
@@ -19,15 +18,30 @@ dependencies = [
 
 [dependency-groups]
 dev = ["pytest>=8.0"]
+# PyTorch build: cpu by default (the LSTM is too small for a GPU, and CI and uv run
+# stay light); cuda for the attention policy (v4), in its own environment:
+#   UV_PROJECT_ENVIRONMENT=.venv-cuda uv run --group cuda --no-group cpu python -m ...
+cpu = ["torch>=2.4"]
+cuda = ["torch>=2.4"]
 
-# CPU build of PyTorch: the policy is a tiny MLP + LSTM, the GPU adds nothing and
-# the CUDA wheels are ~10x bigger
+[tool.uv]
+default-groups = ["dev", "cpu"]
+conflicts = [[{ group = "cpu" }, { group = "cuda" }]]
+
 [tool.uv.sources]
-torch = [{ index = "pytorch-cpu" }]
+torch = [
+    { index = "pytorch-cpu", group = "cpu" },
+    { index = "pytorch-cu132", group = "cuda" },
+]
 
 [[tool.uv.index]]
 name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu132"
+url = "https://download.pytorch.org/whl/cu132"
 explicit = true
 
 [build-system]

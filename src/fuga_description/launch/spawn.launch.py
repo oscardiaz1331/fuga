@@ -47,6 +47,10 @@ def generate_launch_description():
     declare_x = DeclareLaunchArgument('x', default_value='0.5')
     declare_y = DeclareLaunchArgument('y', default_value='0.5')
     declare_rviz = DeclareLaunchArgument('rviz', default_value='true')
+    declare_rviz_frame = DeclareLaunchArgument(
+        'rviz_frame', default_value='odom',
+        description='Fixed Frame de RViz. map solo si hay SLAM: sin el frame map RViz '
+                    'no puede colocar el scan y lo descarta (queue is full)')
     declare_robot_name = DeclareLaunchArgument(
         'robot_name', default_value='fuga',
         description='Nombre del modelo en Gazebo y prefijo de sus topics de '
@@ -141,7 +145,8 @@ def generate_launch_description():
     rviz = Node(
         package='rviz2', executable='rviz2',
         arguments=['-d', PathJoinSubstitution(
-            [FindPackageShare('fuga_description'), 'config', 'fuga.rviz'])],
+            [FindPackageShare('fuga_description'), 'config', 'fuga.rviz']),
+            '-f', LaunchConfiguration('rviz_frame')],
         parameters=[{'use_sim_time': True}],
         condition=IfCondition(LaunchConfiguration('rviz')),
         output='screen')
@@ -150,6 +155,7 @@ def generate_launch_description():
         declare_x,
         declare_y,
         declare_rviz,
+        declare_rviz_frame,
         declare_headless,
         declare_robot_name,
         declare_keyboard,
