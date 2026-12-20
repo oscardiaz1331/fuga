@@ -2,9 +2,9 @@ import math
 
 import numpy as np
 import pytest
-from fuga_rl.env import (ACTIONS, MAX_RANGE, N_RAYS, NO_RANDOMIZATION, OBS_SIZE,
-                         ROBOT_RADIUS, STUCK_PENALTY, FugaMazeEnv, TremauxMarks,
-                         ray_angles)
+from fuga_rl.env import (ACTIONS, FRONTIER_WEIGHT, GAMMA, MAX_RANGE, N_RAYS,
+                         NO_RANDOMIZATION, OBS_SIZE, ROBOT_RADIUS, STUCK_PENALTY, CellGraph,
+                         FugaMazeEnv, TremauxMarks, obs_size, ray_angles)
 from fuga_rl.maze import Maze
 
 RES = 0.05
@@ -20,7 +20,8 @@ def corridor_maze():
 
 
 def make_env():
-    env = FugaMazeEnv([corridor_maze()], NO_RANDOMIZATION)
+    # The v2 reward: the exact values below leave the frontier shaping out
+    env = FugaMazeEnv([corridor_maze()], NO_RANDOMIZATION, rewards=('stuck', 'wall'))
     env.reset(seed=0)
     return env
 
@@ -123,6 +124,22 @@ def test_yaw_observation_is_relative_to_the_start():
     assert obs[N_RAYS + 1] == pytest.approx(math.cos(1.5), abs=1e-5)
 
 
+def test_past_versions_are_options():
+    # v1: rays and yaw, no stuck or wall penalty; v3: plus the marks
+    v1 = FugaMazeEnv([corridor_maze()], NO_RANDOMIZATION, features=(), rewards=())
+    v3 = FugaMazeEnv([corridor_maze()], NO_RANDOMIZATION, features=('marks',))
+    assert v1.reset(seed=0)[0].shape == (N_RAYS + 2,) == (obs_size(()),)
+    assert v3.reset(seed=0)[0].shape == (N_RAYS + 6,)
+    for env in (v1, v3):
+        env.yaw = math.pi  # Drive into the closed west wall until wedged
+        rewards = [env.step(0)[1] for _ in range(20)]
+    assert rewards[-1] < -STUCK_PENALTY  # v3 has the stuck penalty
+    v1.yaw = math.pi
+    assert -0.1 < v1.step(0)[1] < 0  # v1 only pays the step and the bump
+    with pytest.raises(ValueError):
+        FugaMazeEnv([corridor_maze()], features=('map',))
+
+
 def test_randomization_keeps_the_observation_valid():
     env = FugaMazeEnv([corridor_maze()])
     obs, _ = env.reset(seed=3)
@@ -155,4 +172,73 @@ def test_observation_carries_the_marks():
     env = make_env()  # Start cell (0, 0) of the corridor, looking east
     for _ in range(30):
         obs = env.step(0)[0]  # 0.9 m east: into the next cell
-    assert list(obs[-4:]) == [0, 0, 0.5, 0]
+    assert list(obs[N_RAYS + 2:N_RAYS + 6]) == [0, 0, 0.5, 0]
+
+
+def rays_open_towards(*angles):
+    """Short rays (0.3 m: a wall) except the ones at these angles from the heading."""
+    rays = np.full(N_RAYS, 0.3)
+    for a in angles:
+        rays[int(round((a + math.pi) / (2 * math.pi / N_RAYS))) % N_RAYS] = MAX_RANGE
+    return rays
+
+
+def test_graph_sees_the_open_sides_in_maze_axes():
+    graph = CellGraph(1.0)
+    graph.update(0.0, 0.0, math.pi / 2, rays_open_towards(-math.pi / 2))  # Facing north
+    assert graph.open[(0, 0), 0] and not any(graph.open[(0, 0), s] for s in (1, 2, 3))
+    assert graph.features(math.pi / 2) == [0, 0, 0, 1]  # Explore east: on the right
+    assert graph.features(0.0) == [1, 0, 0, 0]          # Facing east: straight on
+
+
+def test_graph_goes_back_to_the_nearest_unexplored_opening():
+    graph = CellGraph(1.0)
+    graph.read.add((0, 0))
+    graph.visited |= {(1, 0), (2, 0)}
+    graph.open.update({((0, 0), 0): True, ((1, 0), 0): True, ((2, 0), 1): True})
+    assert graph.features(0.0) == [1, 0, 0, 0]  # Via (1, 0) to the north side of (2, 0)
+    graph.open[(0, 0), 3] = True                # An opening right here wins
+    assert graph.features(0.0) == [0, 0, 0, 1]
+    graph.open.clear()                          # Nothing left to explore
+    assert graph.features(0.0) == [0, 0, 0, 0]
+
+
+def test_observation_points_down_the_open_corridor():
+    env = make_env()  # 1 x 3 corridor open to the east, start at the west end
+    obs = env._observation()
+    assert list(obs[N_RAYS + 6:]) == [1, 0, 0, 0]
+
+
+def test_graph_does_not_read_from_a_doorway():
+    graph = CellGraph(1.0)
+    graph.update(0.0, 0.45, 0.0, rays_open_towards(0.0))  # Cell (0, 0), at its north border
+    assert graph.open == {} and graph.features(0.0) == [0, 0, 0, 0]  # Go in and look
+    graph.update(0.0, 0.1, 0.0, rays_open_towards(0.0))   # Near the centre: read
+    assert graph.features(0.0) == [1, 0, 0, 0]
+
+
+def test_read_radius_is_an_option():
+    rays = rays_open_towards(0.0)
+    default, wide = CellGraph(1.0), CellGraph(1.0, read_radius=0.35)
+    for graph in (default, wide):
+        graph.update(0.3, 0.0, 0.0, rays)  # 0.3 m east of the centre
+    assert default.open == {} and wide.open[(0, 0), 0]
+    env = FugaMazeEnv([corridor_maze()], NO_RANDOMIZATION, read_radius=0.35)
+    env.reset(seed=0)
+    assert env.graph.read_radius == 0.35
+
+
+def test_frontier_shaping_pays_driving_to_the_frontier_and_telescopes():
+    def run(rewards, actions):
+        env = FugaMazeEnv([corridor_maze()], NO_RANDOMIZATION, rewards=rewards)
+        env.reset(seed=0)  # Start cell read, the frontier is the next cell east
+        return [env.step(a)[1] for a in actions]
+    east = [0] * 5  # Straight towards the open east end
+    shaped, plain = run(('frontier',), east), run((), east)
+    assert all(s > p for s, p in zip(shaped, plain))
+    # Turning in place keeps the distance (1 m): only (1 - GAMMA) * |phi| per step, less
+    # than the step cost, so standing still never pays
+    spin = [3] * 20
+    extra = sum(run(('frontier',), spin)) - sum(run((), spin))
+    assert extra == pytest.approx(20 * (1 - GAMMA) * FRONTIER_WEIGHT * 1.0)
+    assert (1 - GAMMA) * FRONTIER_WEIGHT < 0.01

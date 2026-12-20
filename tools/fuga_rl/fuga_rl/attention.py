@@ -1,7 +1,7 @@
 """Windowed attention policy (v4), to compare against the LSTM (v3).
 
   uv run python -m fuga_rl.train --attention --out runs/attn
-  uv run python -m fuga_rl.evaluate runs/attn/model.zip --attention --mazes mazes/val
+  uv run python -m fuga_rl.evaluate runs/attn/model.zip --mazes mazes/val
 
 Trained by train.py with SB3's PPO and the same settings as RecurrentPPO: only the
 network differs. It has no hidden state: it sees the last WINDOW observations at once

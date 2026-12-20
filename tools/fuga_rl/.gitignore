@@ -1,5 +1,8 @@
+# Every pool is regenerated from its seeds: python -m fuga_rl.maze
 mazes/
 runs/
 runs_train.log
 .venv/
 .venv-cuda/
+mlflow.db
+mlartifacts/

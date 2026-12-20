@@ -40,6 +40,9 @@ public:
   // Paso de fisica de Gazebo (s), escrito en el <physics> del SDF. Mas grande = menos
   // pasos por segundo simulado = simulacion mas rapida. Lanza std::invalid_argument si <= 0
   void set_step_size(double seconds);
+  // Generator algorithm, rooms (0 to 10, 0: none) and rock of the caves (0 to 10, only
+  // cellular_automaton). By default DFS without rooms. Out of range: generate throws
+  void set_generation(maze_gen::MazeAlgorithm algorithm, int room_level, int cave_level);
   void export_maze(const Outputs & out);
 
   // Imagen del tag que se pone en cada salida. Vacio: sin paneles

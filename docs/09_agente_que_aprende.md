@@ -331,11 +331,11 @@ relación con el éxito. Lo que se mira:
 
 | Pieza | Dónde | Qué hace |
 | --- | --- | --- |
-| Laberintos | `fuga_rl/maze.py` | carga `maze.pgm` + `meta.yaml` de maze2world; `generate_pool()` crea los pools de entrenamiento (semillas 1000…1399), validación (2000…2099) y test (1…100), de 3×3 a 7×7 y dificultad 0…10 |
+| Laberintos | `fuga_rl/maze.py` | carga `maze.pgm` + `meta.yaml` de maze2world; `generate_pool()` crea los pools de entrenamiento (semillas 1000…1399), validación (2000…2099) y test (1…100), de 3×3 a 7×7 y dificultad 0…10, y `hard` (3000…3129), de 8×8 a 12×12 con todos los generadores y salas. No están en git: salen idénticos de sus semillas |
 | Entorno | `fuga_rl/env.py` | `FugaMazeEnv`: 36 rayos (uno cada 10°, hasta 4 m), yaw, marcas de Trémaux, 5 acciones a 10 Hz, choques con deslizamiento por el muro, salida = 0,2 m fuera del borde (como el juez) |
 | Entrenamiento | `fuga_rl/train.py` | RecurrentPPO, LSTM de 64, 16 entornos; `--attention`: v4 (sección 2.4) |
 | Atención (v4) | `fuga_rl/attention.py` | ventana de 32 observaciones (`FrameStackObservation`) y transformer como `BaseFeaturesExtractor` |
-| Evaluación | `fuga_rl/evaluate.py` | un episodio por laberinto, tabla por dificultad; `--stochastic`, `--randomized`, `--attention` |
+| Evaluación | `fuga_rl/evaluate.py` | un episodio por laberinto, tabla por dificultad; `--stochastic`, `--randomized`; la red sale del `config.json` del run |
 | Export | `fuga_rl/export_onnx.py` | ONNX del actor + fichero de paridad (pose, observación y logits por paso) |
 | Tests Python | `tests/test_env.py`, `test_export.py`, `test_attention.py` | rayos, choques, atasco, cercanía, marcas, salida, truncado, yaw, export, ventana |
 | Observación C++ | `fuga_agents/policy_observation.*` | `/scan` → los mismos 36 rayos; `TremauxMarks`; `sample()`; gtest |
@@ -410,7 +410,25 @@ entorno, para no tocar el de CPU que usan la CI y `uv run`:
 ```bash
 UV_PROJECT_ENVIRONMENT=.venv-cuda uv run --group cuda --no-group cpu \
   python -m fuga_rl.train --attention --out runs/attn
-uv run python -m fuga_rl.evaluate runs/attn/model.zip --attention --mazes mazes/val --stochastic
+uv run python -m fuga_rl.evaluate runs/attn/model.zip --mazes mazes/val --stochastic
+```
+
+Seguimiento con MLflow (opcional): si `MLFLOW_TRACKING_URI` está definida,
+`train`, `evaluate` y `export_onnx` registran en ese servidor; si no, nada
+cambia. Cada entrenamiento es un run con su configuración como parámetros y las
+curvas que imprime SB3 (`rollout/ep_rew_mean`, `rollout/success_rate`,
+`train/*`); cada evaluación, un run hijo con las columnas de `results.csv`; y
+cada export, una versión nueva de `policy_agent` en el registro de modelos,
+enlazada al run que la entrenó. El enlace es `mlflow_run_id` en `config.json`.
+
+```bash
+# Todo desde tools/fuga_rl: uv run usa el entorno de la carpeta actual.
+# Terminal 1, el servidor (no devuelve el control; datos en mlflow.db y mlartifacts/)
+uv run mlflow server --backend-store-uri sqlite:///mlflow.db --port 5000
+# Terminal 2, donde se entrena o evalúa (export solo vale en esta terminal)
+export MLFLOW_TRACKING_URI=http://localhost:5000   # web en http://localhost:5000
+# Una vez: los runs de antes de MLflow (curvas de su train.log) y results.csv
+uv run python -m fuga_rl.import_history
 ```
 
 Nota de memoria: con 8 GB, no entrenes, compiles y lances Gazebo a la vez. Y

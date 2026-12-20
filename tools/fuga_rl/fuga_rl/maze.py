@@ -1,5 +1,6 @@
 """Load the mazes written by maze2world (maze.pgm + meta.yaml) and generate pools of them."""
 import os
+import shutil
 import subprocess
 from dataclasses import dataclass
 
@@ -25,6 +26,7 @@ class Maze:
     height: int
     shortest_path: float        # m, from start to the closest exit door
     name: str = ''
+    algorithm: str = 'dfs'      # maze_gen generator; older meta.yaml files have only DFS
 
 
 def read_pgm(path):
@@ -55,6 +57,7 @@ def load_maze(folder, resolution=0.05):
         height=int(meta['height']),
         shortest_path=float(meta['shortest_path'] or 0.0),
         name=os.path.basename(os.path.normpath(folder)),
+        algorithm=meta.get('algorithm', 'dfs'),
     )
 
 
@@ -74,11 +77,20 @@ def find_maze2world():
     raise RuntimeError('maze2world not found: source install/setup.bash of the workspace')
 
 
-def generate_pool(folder, seeds, sizes=(3, 4, 5, 6, 7), difficulties=(10, 7, 5, 3, 0)):
+# Every maze_gen generator (maze_gen::all_algorithms); train, val and test use only DFS
+ALGORITHMS = ('dfs', 'aldous_broder', 'cellular_automaton', 'ellers', 'binary_tree',
+              'growing_tree', 'hunt_and_kill', 'kruskal', 'prim', 'recursive_division',
+              'sidewinder', 'wilson', 'houston')
+
+
+def generate_pool(folder, seeds, sizes=(3, 4, 5, 6, 7), difficulties=(10, 7, 5, 3, 0),
+                  algorithms=('dfs',), room_levels=(0,)):
     """Write one maze per seed in folder/<name>; size, difficulty and start come from the seed.
 
     The same seed always gives the same maze, so train and test pools are
-    disjoint as long as their seeds are.
+    disjoint as long as their seeds are. The algorithm takes turns by seed (as many
+    mazes of each); the room level is drawn after the rest, so the older pools stay
+    the same mazes with the same names.
     """
     binary = find_maze2world()
     for seed in seeds:
@@ -86,7 +98,12 @@ def generate_pool(folder, seeds, sizes=(3, 4, 5, 6, 7), difficulties=(10, 7, 5, 
         width, height = (int(v) for v in rng.choice(sizes, 2))
         difficulty = int(rng.choice(difficulties))
         start_x, start_y = int(rng.integers(width)), int(rng.integers(height))
-        out = os.path.join(folder, 's%05d_%dx%d_d%d' % (seed, width, height, difficulty))
+        algorithm = algorithms[seed % len(algorithms)]
+        rooms = int(rng.choice(room_levels))
+        name = 's%05d_%dx%d_d%d' % (seed, width, height, difficulty)
+        if (algorithm, rooms) != ('dfs', 0):
+            name = 's%05d_%s_r%d_%dx%d_d%d' % (seed, algorithm, rooms, width, height, difficulty)
+        out = os.path.join(folder, name)
         if os.path.exists(os.path.join(out, 'meta.yaml')):
             continue
         subprocess.run(
@@ -94,9 +111,13 @@ def generate_pool(folder, seeds, sizes=(3, 4, 5, 6, 7), difficulties=(10, 7, 5, 
              '-p', 'width:=%d' % width, '-p', 'height:=%d' % height,
              '-p', 'seed:=%d' % seed, '-p', 'difficulty:=%d' % difficulty,
              '-p', 'start_x:=%d' % start_x, '-p', 'start_y:=%d' % start_y,
+             '-p', 'algorithm:=' + algorithm, '-p', 'room_level:=%d' % rooms,
              '-p', 'folder:=' + out, '-p', "sdf_file:=''", '-p', "map_yaml_file:=''",
              '-p', "exit_tag_texture:=''"],
             check=True)
+        if not load_maze(out).shortest_path:  # Caves can wall the start off every exit
+            shutil.rmtree(out)
+            print('%s: no path to an exit, dropped' % name)
 
 
 def main():
@@ -107,12 +128,17 @@ def main():
     parser.add_argument('--val', type=int, default=100,
                         help='validation seeds 2000.. (pick a checkpoint without peeking at test)')
     parser.add_argument('--test', type=int, default=100, help='test seeds 1..')
+    parser.add_argument('--hard', type=int, default=130,
+                        help='hard seeds 3000..: larger, every generator, rooms; never trained on')
     args = parser.parse_args()
     pools = {'train': range(1000, 1000 + args.train), 'val': range(2000, 2000 + args.val),
-             'test': range(1, 1 + args.test)}
+             'test': range(1, 1 + args.test), 'hard': range(3000, 3000 + args.hard)}
+    hard = {'sizes': (8, 9, 10, 11, 12), 'difficulties': (10, 5, 0),
+            'algorithms': ALGORITHMS, 'room_levels': (0, 0, 3, 6)}
     for name, seeds in pools.items():
         folder = os.path.join(args.out, name)
-        generate_pool(folder, seeds)  # Skips the mazes already there: resumes and grows
+        # Skips the mazes already there: resumes and grows
+        generate_pool(folder, seeds, **(hard if name == 'hard' else {}))
         print('%s: %d mazes in %s' % (name, len(os.listdir(folder)), folder))
 
 

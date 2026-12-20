@@ -5,6 +5,7 @@ import torch
 from fuga_rl.attention import WINDOW, WindowAttention, windowed
 from fuga_rl.env import NO_RANDOMIZATION, OBS_SIZE, FugaMazeEnv
 from fuga_rl.evaluate import run_episodes
+from sb3_contrib import RecurrentPPO
 from stable_baselines3 import PPO
 
 from test_env import corridor_maze
@@ -39,3 +40,17 @@ def test_train_and_evaluate_like_the_lstm():
     model.learn(64)
     results = run_episodes(model, mazes, wrap=windowed)  # What evaluate.py runs
     assert len(results) == 1 and isinstance(results[0]['is_success'], (bool, np.bool_))
+
+
+def test_batched_evaluation_matches_one_at_a_time():
+    mazes = [dataclasses.replace(corridor_maze(), name='corridor%d_d10' % i) for i in range(5)]
+    for wrap, model in ((windowed, PPO('MlpPolicy', windowed(FugaMazeEnv(mazes)), seed=0,
+                                       policy_kwargs={'features_extractor_class':
+                                                      WindowAttention}, device='cpu')),
+                        (None, RecurrentPPO('MlpLstmPolicy', FugaMazeEnv(mazes), seed=0,
+                                            policy_kwargs={'lstm_hidden_size': 16},
+                                            device='cpu'))):
+        one = run_episodes(model, mazes, wrap=wrap, batch=1)
+        many = run_episodes(model, mazes, wrap=wrap, batch=3)  # Slots get reused
+        keys = ('maze', 'is_success', 'time', 'path_length')
+        assert [[r[k] for k in keys] for r in one] == [[r[k] for k in keys] for r in many]

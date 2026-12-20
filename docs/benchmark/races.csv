@@ -1,0 +1,9 @@
+date,robot,algorithm,seed,width,height,difficulty,result,rank,time_s,path_length_m,shortest_m,coverage
+2026-12-13T17:21:48,r0,wall_follower,1,6,6,10,exit,2,92.240,22.042,20.500,0.611
+2026-12-13T17:21:48,r1,pledge,1,6,6,10,exit,3,172.440,41.570,20.500,0.639
+2026-12-13T17:21:48,r2,frontier_explorer,1,6,6,10,exit,1,63.520,18.015,20.500,0.583
+2026-12-13T17:21:48,r3,policy_agent,1,6,6,10,timeout,,300.020,1.661,20.500,0.056
+2026-12-13T17:33:57,r0,wall_follower,2,6,6,10,exit,2,236.280,58.683,9.500,0.972
+2026-12-13T17:33:57,r1,pledge,2,6,6,10,exit,1,44.240,11.030,9.500,0.306
+2026-12-13T17:33:57,r2,frontier_explorer,2,6,6,10,timeout,,300.020,21.489,9.500,0.556
+2026-12-13T17:33:57,r3,policy_agent,2,6,6,10,timeout,,300.020,11.735,9.500,0.361

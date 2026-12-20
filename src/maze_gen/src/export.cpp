@@ -41,6 +41,14 @@ void maze_gen::MazeExporter::set_start(int x, int y)
   start_y_ = y;
 }
 
+void maze_gen::MazeExporter::set_generation(
+  maze_gen::MazeAlgorithm algorithm, int room_level, int cave_level)
+{
+  generator_.set_algorithm(algorithm);
+  options_.room_level = room_level;
+  options_.cave_level = cave_level;
+}
+
 void maze_gen::MazeExporter::set_step_size(double seconds)
 {
   if (!(seconds > 0)) {  // Tambien rechaza NaN
@@ -332,7 +340,10 @@ void maze_gen::MazeExporter::write_meta(std::ostream & os) const
     os << "seed: " << *options_.seed << '\n';
   }
   if (generate_) {
-    os << "difficulty: " << options_.difficulty << '\n';
+    os << "difficulty: " << options_.difficulty << '\n'
+       << "algorithm: " << maze_gen::to_string(generator_.algorithm()) << '\n'
+       << "room_level: " << options_.room_level << '\n'
+       << "cave_level: " << options_.cave_level << '\n';
   }
 
   const Point start = cell_center(start_x_, start_y_);
@@ -408,6 +419,18 @@ maze_gen::MazeExporterNode::MazeExporterNode()
     width, height, seed == 0 ? std::nullopt : std::make_optional(static_cast<uint64_t>(seed)),
     difficulty);
   exporter_->set_start(start_x, start_y);
+  // Generator: dfs (default), prim, kruskal, wilson, cellular_automaton... (maze_gen)
+  const std::string algorithm = declare_parameter("algorithm", std::string("dfs"));
+  const auto parsed = maze_gen::algorithm_from_string(algorithm);
+  if (!parsed) {
+    std::string valid;
+    for (const auto a : maze_gen::all_algorithms()) {
+      valid += std::string(valid.empty() ? "" : ", ") + std::string(maze_gen::to_string(a));
+    }
+    throw std::invalid_argument("unknown algorithm '" + algorithm + "'; valid: " + valid);
+  }
+  exporter_->set_generation(
+    *parsed, declare_parameter("room_level", 0), declare_parameter("cave_level", 5));
   exporter_->set_step_size(step_size);
   // Textura del tag de las salidas. "" para no poner paneles
   exporter_->set_exit_tag_texture(declare_parameter(
