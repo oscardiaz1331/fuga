@@ -49,6 +49,9 @@ class WallProbe : public fuga_agents::WallFollowingAgent
 public:
   WallProbe()
   : WallFollowingAgent("wall_probe") {}
+  // The thread of the TransformListener may not be spinning yet: its cancel() would be
+  // lost and the join would wait forever. After shutdown() spin() always returns
+  ~WallProbe() override {rclcpp::shutdown();}
   using WallFollowingAgent::follow_wall;
   using WallFollowingAgent::is_wall_detected;
   using WallFollowingAgent::median;
@@ -62,6 +65,7 @@ private:
 class PledgeProbe : public fuga_agents::Pledge
 {
 public:
+  ~PledgeProbe() override {rclcpp::shutdown();}  // Same as WallProbe
   using Pledge::decide;
   using Pledge::turned_angle_;
 };
@@ -69,8 +73,8 @@ public:
 class WallAgents : public ::testing::Test
 {
 protected:
-  static void SetUpTestSuite() {rclcpp::init(0, nullptr);}
-  static void TearDownTestSuite() {rclcpp::shutdown();}
+  void SetUp() override {rclcpp::init(0, nullptr);}
+  void TearDown() override {rclcpp::shutdown();}  // No effect if an agent already did it
 };
 }  // namespace
 
