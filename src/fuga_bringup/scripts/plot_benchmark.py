@@ -78,8 +78,9 @@ def plot(summary, path):
                        for x in range(len(difficulties))])
         ax.set_xticklabels(['dif. %d' % d for d in difficulties])
         ax.grid(axis='y', alpha=0.3)
-    axes[0].legend(fontsize=8)
-    fig.tight_layout()
+    fig.tight_layout(rect=(0, 0.08, 1, 1))  # hueco abajo para la leyenda: no tapa barras
+    fig.legend(*axes[0].get_legend_handles_labels(), loc='lower center',
+               ncol=len(algorithms), fontsize=8)
     fig.savefig(path, dpi=110)
 
 

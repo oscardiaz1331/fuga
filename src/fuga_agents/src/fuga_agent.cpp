@@ -10,6 +10,17 @@
 
 namespace fuga_agents
 {
+std::vector<tf2::Vector3> plan_exit(
+  const tf2::Vector3 & robot, const tf2::Vector3 & door, const tf2::Vector3 & out)
+{
+  const tf2::Vector3 to_door = door - robot;
+  const double ahead = out.dot(to_door);
+  const double sideways = (to_door - out * ahead).length();
+  const tf2::Vector3 leave = door + out * kExitLeave;
+  if (ahead < kExitApproach && sideways < kWaypointTolerance) {return {leave};}
+  return {door - out * kExitApproach, leave};
+}
+
 FugaAgent::FugaAgent(const std::string & name)
 : rclcpp::Node(name),
   tf_exit_buffer_(std::make_unique<tf2_ros::Buffer>(this->get_clock())),
@@ -74,8 +85,8 @@ bool FugaAgent::start_exit(const tf2::Transform & tag)
   const auto robot = lookup("base_link", 1.0);
   if (!robot) {return false;}
   const tf2::Vector3 door(tag.getOrigin().x(), tag.getOrigin().y(), 0.0);
-  const tf2::Vector3 to_door =
-    door - tf2::Vector3(robot->getOrigin().x(), robot->getOrigin().y(), 0.0);
+  const tf2::Vector3 position(robot->getOrigin().x(), robot->getOrigin().y(), 0.0);
+  const tf2::Vector3 to_door = door - position;
   if (to_door.length() > kMaxTagDistance) {return false;} // aún lejos: sigue con do_step
 
   // Columna 2 de la rotación = eje z del tag en odom, perpendicular al panel.
@@ -87,9 +98,7 @@ bool FugaAgent::start_exit(const tf2::Transform & tag)
   out.normalize();
   if (out.dot(to_door) < 0.0) {out = -out;}
 
-  exit_waypoints_ = {door - out * kExitApproach, door + out * kExitLeave};
-  // Si ya está entre el punto de entrada y el hueco, no da la vuelta para ir a él
-  if (out.dot(to_door) < kExitApproach) {exit_waypoints_.erase(exit_waypoints_.begin());}
+  exit_waypoints_ = plan_exit(position, door, out);
 
   RCLCPP_INFO(get_logger(), "Tag de salida visto en (%.2f, %.2f): salgo", door.x(), door.y());
   on_exit_start();

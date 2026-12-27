@@ -829,7 +829,7 @@ arrancan en cuanto se lanzan y pueden salir antes de que el arbitro escuche.
   llamar a `step()`, el DiffDrive seguiria aplicando el ultimo `cmd_vel`.
 - `race.launch.py` lanza el arbitro sin `autostart`. Lo configura cuando arranca
   su proceso (`OnProcessStart` + `ChangeState`) y lo activa cuando estan las dos
-  cosas: el arbitro en `inactive` (`OnStateTransition`) y todos los procesos
+  cosas: el arbitro en `inactive` (su linea "Arbitro configurado"; `transition_event` se puede perder al arrancar) y todos los procesos
   `fuga_agents` arrancados (`OnProcessStart` con una funcion como `target_action`,
   que cuenta). Si luego se desactiva para pausar, no se reactiva solo.
 - `wait_for_start` se fuerza con `SetLaunchConfiguration` antes de los argumentos de
@@ -861,7 +861,9 @@ rviz2 -d $(ros2 pkg prefix fuga_bringup)/share/fuga_bringup/rviz/race.rviz
 ## 13. Benchmark (benchmark.py)
 
 ```bash
-ros2 run fuga_bringup benchmark.py --seeds 17 --difficulties 10,5,0 --out docs/benchmark/races.csv
+ros2 run fuga_bringup benchmark.py --seeds 17 --difficulties 10,5,0 \
+    --agents wall_follower,pledge,frontier_explorer,graph_explorer,policy_agent \
+    --step 0.005 --out docs/benchmark/races.csv
 ros2 run fuga_bringup plot_benchmark.py docs/benchmark/races.csv   # -> races.md y races.png
 ```
 
@@ -874,6 +876,12 @@ ros2 run fuga_bringup plot_benchmark.py docs/benchmark/races.csv   # -> races.md
 - Reanudable: salta las combinaciones que ya tienen filas en el CSV. Una carrera
   colgada (limite de reloj: 180 s + 4 x timeout) se mata con todo su grupo de
   procesos (`start_new_session=True` + `os.killpg`) y se repite al reanudar.
+- **Duracion:** con 5 robots, una carrera que agota los 300 s tardo 769 s reales con el
+  paso de fisica por defecto (0.001) y 490 s con `--step 0.005 --rtf 3`. No mezclar
+  pasos en un mismo CSV.
+- **Maniobra de salida** (`plan_exit()`): el piloto descubrio que, viendo el tag desde
+  la celda de al lado, el robot iba en diagonal contra el marco; las ruedas patinaban y
+  por odometria se creia fuera. Ahora solo se salta el punto de delante si esta alineado.
 - **Cobertura** (`CellCoverage`, `coverage.hpp`): fraccion de celdas de 1 m en las
   que ha estado el robot, con la pose real de Gazebo. Va en `RobotResult.coverage`.
 - **Memoria:** una carrera de 3 robots con SLAM y Nav2 usa ~3 GB y Gazebo varios
@@ -908,6 +916,19 @@ Explicacion larga en `docs/09_agente_que_aprende.md`. Resumen:
   `INSTALL_RPATH_USE_LINK_PATH` para que el binario instalado lo encuentre.
 - `torch.onnx.export(..., dynamo=False)`: el exportador antiguo da un aviso de
   obsoleto pero exporta la LSTM sin problemas.
+
+### graph_explorer (sin red, sin SLAM)
+
+- Explora las celdas de 1 m con `/scan` y `/odom`: `CellGraph` (lados abiertos y
+  celdas visitadas) y `GraphDriver` (a la celda sin visitar mas cercana). Logica pura
+  en `graph_driver.cpp`, copia de `tools/fuga_rl/fuga_rl/driver.py`.
+- Si se cambia un lado, cambiar el otro y regenerar el episodio del test de paridad,
+  desde `tools/fuga_rl`:
+  `uv run python -m fuga_rl.driver --parity ../../src/fuga_agents/test/driver_parity.txt`
+- Corrige la deriva en cada paso ajustando los rayos a la rejilla de muros (minimos
+  cuadrados con Eigen). Solo corrige dentro de la celda: si el error pasa de media
+  celda, se pierde.
+- Supone celdas de 1 m, salir centrado en la celda y con yaw 0 (como hace spawn).
 
 ## 15. Pendiente
 

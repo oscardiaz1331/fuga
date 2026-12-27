@@ -22,6 +22,7 @@ find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(fuga_interfaces REQUIRED)
 find_package(ament_index_cpp REQUIRED)
+find_package(Eigen3 REQUIRED)
 
 # Deteccion de fronteras: sin dependencias de ROS, en su propia libreria para poder testearla
 add_library(fuga_frontiers STATIC src/frontiers.cpp)
@@ -33,7 +34,8 @@ add_executable(fuga_agents
   src/wall_following_agent.cpp
   src/wall_follower.cpp
   src/pledge.cpp
-  src/frontier_explorer.cpp)
+  src/frontier_explorer.cpp
+  src/graph_explorer.cpp)
 target_include_directories(fuga_agents PUBLIC include)
 target_link_libraries(fuga_agents PUBLIC
   rclcpp::rclcpp
@@ -50,6 +52,12 @@ target_link_libraries(fuga_agents PUBLIC
 add_library(fuga_policy_observation STATIC src/policy_observation.cpp)
 target_include_directories(fuga_policy_observation PUBLIC include)
 target_link_libraries(fuga_agents PUBLIC fuga_policy_observation)
+
+# Explorer on the cell grid (graph_explorer): pure too
+add_library(fuga_graph_driver STATIC src/graph_driver.cpp)
+target_include_directories(fuga_graph_driver PUBLIC include)
+target_link_libraries(fuga_graph_driver PUBLIC fuga_policy_observation PRIVATE Eigen3::Eigen)
+target_link_libraries(fuga_agents PUBLIC fuga_graph_driver)
 
 # policy_agent (N9) needs ONNX Runtime, which is not in apt nor rosdep: unpack the
 # release tarball (onnxruntime-linux-x64-<v>.tgz) and point ONNXRUNTIME_ROOT at it.
@@ -91,6 +99,22 @@ if(BUILD_TESTING)
   target_link_libraries(test_frontiers fuga_frontiers)
   ament_add_gtest(test_policy_observation test/test_policy_observation.cpp)
   target_link_libraries(test_policy_observation fuga_policy_observation)
+  # Links the nodes: the logic of the wall agents lives in them
+  ament_add_gtest(test_wall_agents test/test_wall_agents.cpp
+    src/fuga_agent.cpp src/wall_following_agent.cpp src/wall_follower.cpp src/pledge.cpp)
+  target_include_directories(test_wall_agents PRIVATE include)
+  target_link_libraries(test_wall_agents
+    rclcpp::rclcpp
+    sensor_msgs::sensor_msgs
+    geometry_msgs::geometry_msgs
+    nav_msgs::nav_msgs
+    tf2::tf2
+    tf2_ros::tf2_ros
+    ${fuga_interfaces_TARGETS})
+  ament_add_gtest(test_graph_driver test/test_graph_driver.cpp)
+  target_link_libraries(test_graph_driver fuga_graph_driver)
+  target_compile_definitions(test_graph_driver PRIVATE
+    FUGA_TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test")
   if(TARGET fuga_policy_model)
     # The C++ model against the PyTorch logits written by export_onnx.py
     ament_add_gtest(test_policy_parity test/test_policy_parity.cpp)

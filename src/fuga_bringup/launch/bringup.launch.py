@@ -79,6 +79,9 @@ AGENT_STACKS = {
     'wall_follower': {'needs': set(), 'wants': {'apriltag'}},
     'pledge': {'needs': set(), 'wants': {'apriltag'}},
     'frontier_explorer': {'needs': {'slam', 'nav2'}, 'wants': {'apriltag'}},
+    # N9: grafo de celdas con lidar y odometria, sin SLAM ni Nav2. Sin tags: las
+    # salidas las encuentra con el propio grafo
+    'graph_explorer': {'needs': set(), 'wants': set()},
     # N9: politica aprendida en tools/fuga_rl (solo si fuga_agents tiene ONNX Runtime)
     'policy_agent': {'needs': set(), 'wants': {'apriltag'}},
     'none': {'needs': set(), 'wants': set()},
@@ -149,9 +152,9 @@ def generate_launch_description():
                     for name, value in {**maze_args, **spawn_args}.items()]
     declare_agent = DeclareLaunchArgument(
         'agent', default_value='wall_follower',
-        description='wall_follower, pledge, frontier_explorer, policy_agent o none para no '
-                    'lanzar agente ni juez (p. ej. para mover el robot con '
-                    'teleop). SLAM, Nav2 y AprilTag se lanzan segun lo que use '
+        description='wall_follower, pledge, frontier_explorer, graph_explorer, '
+                    'policy_agent o none para no lanzar agente ni juez (p. ej. '
+                    'para mover el robot con teleop). SLAM, Nav2 y AprilTag se lanzan segun lo que use '
                     '(AGENT_STACKS)')
     declare_results = DeclareLaunchArgument(
         'results',

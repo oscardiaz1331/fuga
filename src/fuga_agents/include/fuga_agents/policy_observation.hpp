@@ -31,7 +31,14 @@ constexpr std::array<Velocity, 5> kActions{{
   {0.0f, -1.5f},    // turn right in place
 }};
 
+// Cells of the maze counted from the start cell. Sides: east, north, west, south
+using Cell = std::pair<long, long>;
+constexpr std::array<Cell, 4> kSides{{{1, 0}, {0, 1}, {-1, 0}, {0, -1}}};
+// Cell of a point given in m from the start cell centre
+Cell cell_of(double x, double y, double cell_size);
+
 using Observation = std::array<float, kObsSize>;
+using Rays = std::array<float, kRays>;  // m, at most kMaxRange
 using Marks = std::array<float, 4>;  // Front, left, back, right
 
 // How many times the robot crossed each side of each cell (Tremaux's marks), as env.py
@@ -53,14 +60,16 @@ public:
   Marks features(double yaw) const;
 
 private:
-  using Cell = std::pair<long, long>;
   double cell_size_;
   Cell cell_{0, 0};
   std::map<std::pair<Cell, int>, int> counts_;  // (cell, side east/north/west/south)
 };
 
 // From a LaserScan: for each of the kRays angles takes the closest ray of the scan
-// (not the minimum of a sector: env.py casts exactly one ray per angle).
+// (not the minimum of a sector: env.py casts exactly one ray per angle)
+Rays sample_rays(std::span<const float> ranges, float angle_min, float angle_increment);
+
+// sample_rays() normalized, with the rest of what the policy sees.
 // relative_yaw: yaw now minus yaw at the start (rad), as env.py
 Observation make_observation(
   std::span<const float> ranges, float angle_min, float angle_increment, float relative_yaw,

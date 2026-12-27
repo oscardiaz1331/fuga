@@ -35,7 +35,7 @@ src/
 ├── maze_gen/          N1   generador (C++ puro) + maze2world → maze.sdf, maze.pgm/.yaml, meta.yaml
 ├── fuga_description/  N2   robot xacro: diferencial, gpu_lidar, IMU, cámara
 ├── fuga_bringup/      N1+  launch, parámetros, mundos, RViz
-├── fuga_agents/       N3+  wall_follower, pledge, frontier_explorer, policy_agent (N9)
+├── fuga_agents/       N3+  wall_follower, pledge, frontier_explorer, graph_explorer y policy_agent (N9)
 ├── fuga_py/           N4   cliente de NavigateToPose en rclpy (ament_python)
 ├── fuga_eval/         N3+  juez (1 robot) y árbitro (carrera): lifecycle nodes + rank()
 ├── fuga_interfaces/   N7   msg/RaceStatus, msg/RobotResult

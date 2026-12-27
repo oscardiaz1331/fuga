@@ -57,6 +57,8 @@ def main():
     parser.add_argument('--timeout', type=float, default=300.0,
                         help='s de simulacion por robot')
     parser.add_argument('--rtf', default='1.0')
+    parser.add_argument('--step', default='0.001',
+                        help='paso de fisica (s); 0.005 va mas rapido')
     parser.add_argument('--out', default='races.csv')
     parser.add_argument('--logs', default='/tmp/fuga_benchmark',
                         help='carpeta con el log de cada carrera')
@@ -72,14 +74,16 @@ def main():
             if (s, int(d), args.size, args.size) not in done]
     print('%d carreras pendientes -> %s' % (len(todo), out), flush=True)
 
-    # Tiempo de reloj maximo: arranque + timeout simulado con margen (con carga el rtf baja a ~0.3)
-    wall_limit = 180 + 4 * args.timeout / float(args.rtf)
+    # Tiempo de reloj maximo: arranque + timeout simulado con margen. No depende de --rtf,
+    # que solo es un maximo: con carga el real baja a ~0.3
+    wall_limit = 180 + 4 * args.timeout
     for i, (seed, difficulty) in enumerate(todo, 1):
         cmd = ['ros2', 'launch', 'fuga_bringup', 'race.launch.py',
                'n:=%d' % len(agents), 'agent:=' + ','.join(agents),
                'seed:=%d' % seed, 'difficulty:=%d' % difficulty,
                'width:=%d' % args.size, 'height:=%d' % args.size,
                'timeout:=%g' % args.timeout, 'rtf:=' + args.rtf,
+               'step:=' + args.step,
                'headless:=true', 'bag:=false', 'exit_on_finish:=true',
                'results:=' + out]
         log_path = os.path.join(args.logs, 'race_s%d_d%d.log' % (seed, difficulty))

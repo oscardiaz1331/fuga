@@ -27,3 +27,29 @@ date,run,checkpoint,network,features,rewards,mazes,actions,randomized,episodes,s
 2026-12-16,attn,ckpt_3000000_steps,attention,marks,stuck wall,hard,sampled,False,124,0.532,140.6,2.82,0.329
 2026-12-16,attn_graph_r035_v7,ckpt_2500000_steps,attention,marks graph@0.35,stuck wall,hard,sampled,False,124,0.411,168.8,2.95,0.318
 2026-12-16,attn_graph_frontier_v8,ckpt_2500000_steps,attention,marks graph@0.35,stuck wall frontier,hard,sampled,False,124,0.419,174.3,4.26,0.296
+2026-12-20,attn_big_v9,ckpt_500000_steps,attention,marks,stuck wall,big_val,sampled,False,97,0.072,91.0,2.49,0.069
+2026-12-20,attn_big_v9,ckpt_1000000_steps,attention,marks,stuck wall,big_val,sampled,False,97,0.196,63.1,1.65,0.101
+2026-12-20,attn_big_v9,ckpt_1500000_steps,attention,marks,stuck wall,big_val,sampled,False,97,0.278,26.5,1.18,0.143
+2026-12-20,attn_big_v9,ckpt_2000000_steps,attention,marks,stuck wall,big_val,sampled,False,97,0.433,60.2,1.66,0.186
+2026-12-20,attn_big_v9,ckpt_2500000_steps,attention,marks,stuck wall,big_val,sampled,False,97,0.505,95.4,2.32,0.241
+2026-12-20,attn_big_v9,ckpt_3000000_steps,attention,marks,stuck wall,big_val,sampled,False,97,0.557,94.0,2.04,0.284
+2026-12-20,attn_big_v9,ckpt_3000000_steps,attention,marks,stuck wall,hard,sampled,False,124,0.363,229.4,4.62,0.252
+2026-12-20,attn_graph_big_v10,ckpt_500000_steps,attention,marks graph@0.35,stuck wall,big_val,sampled,False,97,0.278,79.7,1.85,0.147
+2026-12-20,attn_graph_big_v10,ckpt_1000000_steps,attention,marks graph@0.35,stuck wall,big_val,sampled,False,97,0.196,64.1,1.33,0.101
+2026-12-20,attn_graph_big_v10,ckpt_1500000_steps,attention,marks graph@0.35,stuck wall,big_val,sampled,False,97,0.33,54.3,1.55,0.164
+2026-12-20,attn_graph_big_v10,ckpt_2000000_steps,attention,marks graph@0.35,stuck wall,big_val,sampled,False,97,0.423,96.6,1.86,0.225
+2026-12-20,attn_graph_big_v10,ckpt_2500000_steps,attention,marks graph@0.35,stuck wall,big_val,sampled,False,97,0.392,95.0,1.56,0.199
+2026-12-20,attn_graph_big_v10,ckpt_3000000_steps,attention,marks graph@0.35,stuck wall,big_val,sampled,False,97,0.402,57.1,1.35,0.186
+2026-12-20,attn_graph_big_v10,ckpt_2000000_steps,attention,marks graph@0.35,stuck wall,hard,sampled,False,124,0.137,162.6,1.75,0.154
+2026-12-20,attn_big_v9,ckpt_3000000_steps,attention,marks,stuck wall,val,sampled,False,100,0.72,58.6,1.69,0.384
+2026-12-20,ppo_lstm_v3,ckpt_2500000_steps,lstm,marks,stuck wall,big_val,sampled,False,97,0.742,83.5,2.77,0.361
+2026-12-20,attn_graph_big_v10,ckpt_2000000_steps,attention,marks graph@0.35,stuck wall,val,sampled,False,100,0.56,63.6,1.44,0.301
+2026-12-20,attn,ckpt_3000000_steps,attention,marks,stuck wall,big_val,sampled,False,97,0.742,73.6,2.85,0.353
+2026-12-20,attn_curriculum_v11,ckpt_3500000_steps,attention,marks,stuck wall,big_val,sampled,False,97,0.66,85.5,2.02,0.294
+2026-12-20,attn_curriculum_v11,ckpt_4500000_steps,attention,marks,stuck wall,big_val,sampled,False,97,0.526,78.3,1.81,0.251
+2026-12-20,attn_curriculum_v11,ckpt_4000000_steps,attention,marks,stuck wall,big_val,sampled,False,97,0.464,63.0,2.3,0.243
+2026-12-20,attn_curriculum_v11,ckpt_5000000_steps,attention,marks,stuck wall,big_val,sampled,False,97,0.392,90.7,1.96,0.197
+2026-12-20,attn_curriculum_v11,ckpt_5500000_steps,attention,marks,stuck wall,big_val,sampled,False,97,0.577,100.6,2.06,0.249
+2026-12-20,attn_curriculum_v11,ckpt_6000000_steps,attention,marks,stuck wall,big_val,sampled,False,97,0.309,47.2,1.23,0.169
+2026-12-20,attn_curriculum_v11,ckpt_3500000_steps,attention,marks,stuck wall,val,sampled,False,100,0.76,44.5,1.3,0.401
+2026-12-20,attn_curriculum_v11,ckpt_3500000_steps,attention,marks,stuck wall,hard,sampled,False,124,0.347,143.3,2.56,0.237

@@ -27,11 +27,10 @@ from launch import LaunchDescription
 from launch.actions import (DeclareLaunchArgument, EmitEvent, ExecuteProcess,
                             LogInfo, OpaqueFunction, RegisterEventHandler,
                             SetLaunchConfiguration, Shutdown)
-from launch.event_handlers import OnProcessExit, OnProcessStart
+from launch.event_handlers import OnProcessExit, OnProcessIO, OnProcessStart
 from launch.events import matches_action
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import LifecycleNode, Node
-from launch_ros.event_handlers import OnStateTransition
 from launch_ros.events.lifecycle import ChangeState
 from lifecycle_msgs.msg import Transition
 
@@ -97,10 +96,12 @@ def generate_launch_description():
                         transition(Transition.TRANSITION_ACTIVATE)]
             return []
 
-        def on_configured(context):
-            # Solo la primera vez: deactivate tambien acaba en inactive, y la
-            # pausa no tiene que reanudarse sola
-            if pending['configured']:
+        def on_arbiter_output(event):
+            # Por su log y no por OnStateTransition: transition_event se publica
+            # una sola vez, y si el launch aun no lo ha descubierto se pierde y
+            # no hay salida. Solo la primera vez: tras un deactivate, configurar
+            # de nuevo no tiene que reanudar la carrera
+            if pending['configured'] or b'Arbitro configurado' not in event.text:
                 return []
             pending['configured'] = True
             return maybe_start()
@@ -143,9 +144,9 @@ def generate_launch_description():
             RegisterEventHandler(OnProcessExit(
                 target_action=node,
                 on_exit=[Shutdown(reason='el arbitro ha terminado')])),
-            RegisterEventHandler(OnStateTransition(
-                target_lifecycle_node=node, goal_state='inactive',
-                entities=[OpaqueFunction(function=on_configured)])),
+            RegisterEventHandler(OnProcessIO(
+                target_action=node,
+                on_stdout=on_arbiter_output, on_stderr=on_arbiter_output)),
             # Arrancado el proceso basta: el agente lee /race_status con
             # transient_local, asi que recibe la salida aunque llegue despues
             RegisterEventHandler(OnProcessStart(

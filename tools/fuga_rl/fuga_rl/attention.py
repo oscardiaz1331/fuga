@@ -1,6 +1,6 @@
 """Windowed attention policy (v4), to compare against the LSTM (v3).
 
-  uv run python -m fuga_rl.train --attention --out runs/attn
+  uv run python -m fuga_rl.train --features marks --rewards stuck wall --attention --out runs/attn
   uv run python -m fuga_rl.evaluate runs/attn/model.zip --mazes mazes/val
 
 Trained by train.py with SB3's PPO and the same settings as RecurrentPPO: only the

@@ -1,5 +1,7 @@
 # fuga
 
+[![CI](https://github.com/oscardiaz1331/fuga/actions/workflows/ci.yml/badge.svg)](https://github.com/oscardiaz1331/fuga/actions/workflows/ci.yml)
+
 Un robot diferencial que tiene que escapar de laberintos generados al azar, simulado
 con **ROS 2 Jazzy** y **Gazebo Harmonic**.
 
@@ -11,6 +13,15 @@ con Nav2.
 
 *El robot (rojo, en el centro) recorriendo un laberinto. En gris claro, el mapa que
 va construyendo slam_toolbox; en rojo, las lecturas del lidar sobre los muros.*
+
+![Tres robots compitiendo en el mismo laberinto, vistos desde arriba](docs/imgs/race.gif)
+
+*Carrera de tres agentes en el mismo laberinto, vista desde arriba en Gazebo a 6x. Gana
+el explorador de fronteras; Pledge vuelve varias veces sobre sus pasos.*
+
+![Seguidor de pared y Pledge recorriendo el mismo laberinto](docs/imgs/wall_agents.gif)
+
+*Los dos agentes que solo miran la pared: seguidor de mano derecha y Pledge.*
 
 ## Qué hay
 
@@ -24,8 +35,11 @@ va construyendo slam_toolbox; en rojo, las lecturas del lidar sobre los muros.*
 - **Robot** (`fuga_description`): diferencial con lidar 2D de 360° (10 m), IMU y pose
   real (*ground truth*) para el juez. Incluye el puente Gazebo ↔ ROS y la
   configuración de RViz.
-- **Agentes** (`fuga_agents`): seguidor de pared (mano derecha o izquierda), Pledge y
-  explorador de fronteras, elegibles por argumento. El explorador busca en el mapa de
+- **Agentes** (`fuga_agents`), elegibles por argumento: seguidor de pared (mano derecha
+  o izquierda), Pledge, explorador de fronteras, `graph_explorer` (explora un grafo de
+  celdas solo con lidar y odometría, sin SLAM; corrige la deriva con los muros) y
+  `policy_agent` (política entrenada con PPO en `tools/fuga_rl`, exportada a ONNX). El
+  explorador de fronteras busca en el mapa de
   SLAM las fronteras (celdas libres junto a zonas desconocidas), elige la más
   cercana por camino (BFS por celdas libres, rodeando las paredes; el tamaño solo
   desempata entre fronteras a distancia parecida) y manda el robot con Nav2. El
@@ -57,9 +71,11 @@ va construyendo slam_toolbox; en rojo, las lecturas del lidar sobre los muros.*
 
 ```
 tools/maze_gen/          librería de laberintos (C++ puro)
+tools/fuga_rl/           entrenamiento del agente que aprende (Python, gymnasium y PPO)
 src/maze_gen/            paquete maze_export: maze2world + maze.launch.py
 src/fuga_description/    robot (xacro), puente, RViz, spawn.launch.py
-src/fuga_agents/         agentes (wall_follower, pledge, frontier_explorer)
+src/fuga_agents/         agentes (wall_follower, pledge, frontier_explorer, graph_explorer,
+                         policy_agent)
 src/fuga_slam/           parámetros y launch de slam_toolbox, map_iou.py
 src/fuga_eval/           juez y árbitro (librería + judge_node + arbiter_node)
 src/fuga_interfaces/     mensajes de carrera (RaceStatus, RobotResult)
@@ -111,9 +127,9 @@ El bringup lanza SLAM, Nav2 y AprilTags solo si el agente los usa (`slam`, `nav2
 
 | Agente | Qué lanza además del robot |
 |---|---|
-| `wall_follower`, `pledge` | AprilTags |
+| `wall_follower`, `pledge`, `policy_agent` | AprilTags |
 | `frontier_explorer` | SLAM, Nav2 y AprilTags |
-| `none` | nada |
+| `graph_explorer`, `none` | nada |
 
 Con `true` o `false` se fuerza cada uno. Si se quita algo que el agente necesita
 (`agent:=frontier_explorer nav2:=false`), el launch falla al momento con un
@@ -272,6 +288,41 @@ colcon test --packages-select maze_gen maze_export fuga_description fuga_slam fu
 colcon test-result --verbose
 ```
 
+## Benchmark
+
+Lanza una carrera sin GUI por cada semilla y dificultad y acumula los resultados en un
+CSV. Se puede cortar con Ctrl+C: al repetir el comando sigue por donde iba.
+
+```bash
+ros2 run fuga_bringup benchmark.py --seeds 17 --difficulties 10,5,0 \
+    --agents wall_follower,pledge,frontier_explorer,graph_explorer,policy_agent \
+    --step 0.005 --out docs/benchmark/races.csv
+ros2 run fuga_bringup plot_benchmark.py docs/benchmark/races.csv   # -> races.md y races.png
+```
+
+Resultado de 51 carreras en laberintos de 6×6 (17 semillas × 3 dificultades), con los
+cinco agentes a la vez y 300 s simulados de límite:
+
+| Agente | Salidas | Dif. 10 | Dif. 5 | Dif. 0 | Tiempo medio al salir (s) |
+| --- | --- | --- | --- | --- | --- |
+| `graph_explorer` | 51/51 | 100 % | 100 % | 100 % | 116.9 |
+| `wall_follower` | 50/51 | 94 % | 100 % | 100 % | 90.3 |
+| `pledge` | 49/51 | 88 % | 100 % | 100 % | 98.3 |
+| `frontier_explorer` | 27/51 | 35 % | 53 % | 71 % | 68.3 |
+| `policy_agent` | 24/51 | 53 % | 47 % | 41 % | 66.0 |
+
+![Éxito, tiempo, recorrido y cobertura por agente y dificultad](docs/benchmark/races.png)
+
+- El tiempo solo cuenta las carreras en que cada agente sale, así que favorece a los que
+  fallan en las difíciles.
+- `graph_explorer` es el único que sale siempre, a cambio de recorrer más.
+- `frontier_explorer` falla casi siempre porque Nav2 se atasca («Failed to make
+  progress»). En 3 de sus 24 fallos SLAM no llegó a publicar el mapa: es un problema del
+  arranque, no del agente.
+
+Tabla completa en [races.md](docs/benchmark/races.md) y datos en
+[races.csv](docs/benchmark/races.csv).
+
 ## Documentación
 
 - [knowledge.md](knowledge.md): todos los comandos (compilar, lanzar por partes,
@@ -286,6 +337,7 @@ Hecho:
 - Generación de laberintos y exportación a Gazebo.
 - Robot simulado con lidar, IMU y odometría.
 - Agentes: seguidor de pared y Pledge, elegibles con `agent:=`.
+- `graph_explorer` y la política aprendida ([devlog 09](docs/09_agente_que_aprende.md)).
 - SLAM online con slam_toolbox.
 - Juez: CSV de resultados, mapa SLAM e IoU frente al PGM de referencia.
 - Bringup completo que se cierra solo, para baterías de pruebas.
@@ -301,8 +353,7 @@ Hecho:
   rosbag2.
 
 Pendiente:
-- Carrera: vídeo de 30 s para este README y devlog de N7.
-- Carrera: cerrarse sola al terminar, para lanzarla en bucle (benchmark de N8).
+- Devlog de N7.
 - Carrera: RViz solo muestra los textos de la clasificación, no los laberintos ni
   los robots.
 - Explorador de fronteras: tener en cuenta el radio del robot en el BFS (ahora
@@ -311,9 +362,7 @@ Pendiente:
 - Ajustar las velocidades de Nav2 a las celdas de 1 m (siguen los valores por
   defecto: hasta 0.5 m/s). La inflación de los costmaps y la carga de MPPI ya están
   ajustadas al laberinto.
-- Tests de `PathLength`, CSV y `meta` (el juez y la clasificación del árbitro ya
-  los tienen).
-- Diagnosticar la deriva de la odometría.
+- Tests de `PathLength` y `meta`.
 
 ## Licencia
 

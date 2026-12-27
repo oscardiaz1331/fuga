@@ -126,17 +126,27 @@ class CellGraph:
         """x, y from the start cell centre, yaw in the maze axes, rays: the N_RAYS readings (m)."""
         self.cell = cell_of(x, y, self.cell_size)
         self.visited.add(self.cell)
-        half = self.cell_size / 2
         cx, cy = self.cell[0] * self.cell_size, self.cell[1] * self.cell_size
         if abs(x - cx) > self.read_radius or abs(y - cy) > self.read_radius:
             return
         self.read.add(self.cell)
-        to_border = (cx + half - x, cy + half - y, x - cx + half, y - cy + half)  # E N W S
-        step = 2 * math.pi / N_RAYS
         for side in range(4):
-            # The ray closest to that world direction (rays start at -pi, counter-clockwise)
-            k = math.floor((side * math.pi / 2 - yaw + math.pi) / step + 0.5) % N_RAYS
-            self.open[self.cell, side] = rays[k] > to_border[side] + self.OPEN_MARGIN
+            self.read_side(side, x, y, yaw, rays)
+
+    def read_side(self, side, x, y, yaw, rays):
+        """Reads one side of the current cell, open or not; True if that changed. Only from
+        in front of it, at any distance: GraphDriver checks the side it drives to."""
+        dx, dy = SIDES[side]
+        x, y = x - self.cell[0] * self.cell_size, y - self.cell[1] * self.cell_size
+        if abs(dx * y - dy * x) > self.read_radius:
+            return False
+        to_border = self.cell_size / 2 - dx * x - dy * y
+        step = 2 * math.pi / N_RAYS
+        # The ray closest to that world direction (rays start at -pi, counter-clockwise)
+        k = math.floor((side * math.pi / 2 - yaw + math.pi) / step + 0.5) % N_RAYS
+        before = self.open.get((self.cell, side))
+        self.open[self.cell, side] = rays[k] > to_border + self.OPEN_MARGIN
+        return self.open[self.cell, side] != before
 
     def features(self, yaw):
         """One-hot of the first step to explore, front, left, back, right; zeros if none."""

@@ -77,7 +77,8 @@ def find_maze2world():
     raise RuntimeError('maze2world not found: source install/setup.bash of the workspace')
 
 
-# Every maze_gen generator (maze_gen::all_algorithms); train, val and test use only DFS
+# Every maze_gen generator (maze_gen::all_algorithms). train, val and test use only DFS;
+# hard, big_train and big_val, all of them
 ALGORITHMS = ('dfs', 'aldous_broder', 'cellular_automaton', 'ellers', 'binary_tree',
               'growing_tree', 'hunt_and_kill', 'kruskal', 'prim', 'recursive_division',
               'sidewinder', 'wilson', 'houston')
@@ -130,15 +131,23 @@ def main():
     parser.add_argument('--test', type=int, default=100, help='test seeds 1..')
     parser.add_argument('--hard', type=int, default=130,
                         help='hard seeds 3000..: larger, every generator, rooms; never trained on')
+    parser.add_argument('--big-train', type=int, default=400,
+                        help='train seeds 4000..: as hard, from 3x3 up (v9, v10)')
+    parser.add_argument('--big-val', type=int, default=100,
+                        help='validation seeds 5000.. for runs trained on big_train')
     args = parser.parse_args()
     pools = {'train': range(1000, 1000 + args.train), 'val': range(2000, 2000 + args.val),
-             'test': range(1, 1 + args.test), 'hard': range(3000, 3000 + args.hard)}
+             'test': range(1, 1 + args.test), 'hard': range(3000, 3000 + args.hard),
+             'big_train': range(4000, 4000 + args.big_train),
+             'big_val': range(5000, 5000 + args.big_val)}
     hard = {'sizes': (8, 9, 10, 11, 12), 'difficulties': (10, 5, 0),
             'algorithms': ALGORITHMS, 'room_levels': (0, 0, 3, 6)}
+    big = dict(hard, sizes=tuple(range(3, 13)))
+    options = {'hard': hard, 'big_train': big, 'big_val': big}
     for name, seeds in pools.items():
         folder = os.path.join(args.out, name)
         # Skips the mazes already there: resumes and grows
-        generate_pool(folder, seeds, **(hard if name == 'hard' else {}))
+        generate_pool(folder, seeds, **options.get(name, {}))
         print('%s: %d mazes in %s' % (name, len(os.listdir(folder)), folder))
 
 

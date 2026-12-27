@@ -139,8 +139,8 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'agent', default_value='wall_follower',
             description='Un agente para todos (wall_follower, pledge, '
-                        'frontier_explorer, policy_agent, none) o uno por robot separados '
-                        'por comas: wall_follower,pledge,none'),
+                        'frontier_explorer, graph_explorer, policy_agent, none) o uno por '
+                        'robot separados por comas: wall_follower,pledge,none'),
         DeclareLaunchArgument('headless', default_value='false'),
         DeclareLaunchArgument(
             'wait_for_start', default_value='false',

@@ -6,8 +6,16 @@ With --attention: PPO with the windowed attention of fuga_rl.attention instead (
 --features and --rewards pick the optional observation parts and reward terms (default:
 all). The choice goes to runs/<out>/config.json, which evaluate.py reads, so every past
 version can be evaluated or retrained mixed with new parts:
-  v1: --features --rewards    v2: --features    v3: --features marks
-  v4: --features marks --attention              v5: (defaults)
+  v1: --features --rewards
+  v2: --features --rewards stuck wall
+  v3: --features marks --rewards stuck wall
+  v4: --features marks --rewards stuck wall --attention
+  v5: --features marks graph --rewards stuck wall
+  v6: --features marks graph --rewards stuck wall --attention
+  v7: --features marks graph --rewards stuck wall --attention --read-radius 0.35
+  v8: --features marks graph --rewards stuck wall frontier --attention --read-radius 0.35
+  v9: v4 and --mazes mazes/big_train            v10: v7 and --mazes mazes/big_train
+  v11: --resume runs/attn/ckpt_3000000_steps.zip --mazes mazes/big_train  (v4, then 3M more)
 With MLFLOW_TRACKING_URI set, the run also goes to that MLflow server: params, the
 curves SB3 logs, and model.zip (see docs/09, section 2.3).
 """
@@ -104,6 +112,7 @@ def main():
     else:
         config = {'attention': args.attention, 'features': args.features,
                   'rewards': args.rewards, 'read_radius': args.read_radius}
+    config['mazes'] = args.mazes
     os.makedirs(args.out, exist_ok=True)
     if tracking():
         mlflow.set_experiment(EXPERIMENT)

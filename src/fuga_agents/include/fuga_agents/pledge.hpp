@@ -11,7 +11,8 @@ class Pledge : public WallFollowingAgent
 public:
   Pledge();
 
-private:
+protected:
+  // Not private: test_wall_agents drives decide() without topics
   sensor_msgs::msg::LaserScan::SharedPtr laser_msg_;
   void do_step() override;
 

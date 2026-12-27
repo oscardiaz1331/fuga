@@ -6,16 +6,16 @@
 
 namespace fuga_agents::policy
 {
-namespace
+Cell cell_of(double x, double y, double cell_size)
 {
-constexpr std::array<std::pair<long, long>, 4> kSides{{{1, 0}, {0, 1}, {-1, 0}, {0, -1}}};
-}  // namespace
+  return {
+    static_cast<long>(std::floor(x / cell_size + 0.5)),
+    static_cast<long>(std::floor(y / cell_size + 0.5))};
+}
 
 void TremauxMarks::update(double x, double y)
 {
-  const Cell cell{
-    static_cast<long>(std::floor(x / cell_size_ + 0.5)),
-    static_cast<long>(std::floor(y / cell_size_ + 0.5))};
+  const Cell cell = cell_of(x, y, cell_size_);
   const Cell step{cell.first - cell_.first, cell.second - cell_.second};
   for (int side = 0; side < 4; ++side) {
     if (step == kSides[side]) {
@@ -38,11 +38,9 @@ Marks TremauxMarks::features(double yaw) const
   return marks;
 }
 
-Observation make_observation(
-  std::span<const float> ranges, float angle_min, float angle_increment, float relative_yaw,
-  const Marks & marks)
+Rays sample_rays(std::span<const float> ranges, float angle_min, float angle_increment)
 {
-  Observation obs{};
+  Rays rays{};
   const auto n = static_cast<long>(ranges.size());
   for (int k = 0; k < kRays; ++k) {
     float range = kMaxRange;
@@ -56,7 +54,19 @@ Observation make_observation(
       // inf (no return) and NaN count as "far"
       if (std::isfinite(ranges[i])) {range = ranges[i];}
     }
-    obs[k] = std::clamp(range, 0.0f, kMaxRange) / kMaxRange;
+    rays[k] = std::clamp(range, 0.0f, kMaxRange);
+  }
+  return rays;
+}
+
+Observation make_observation(
+  std::span<const float> ranges, float angle_min, float angle_increment, float relative_yaw,
+  const Marks & marks)
+{
+  Observation obs{};
+  const Rays rays = sample_rays(ranges, angle_min, angle_increment);
+  for (int k = 0; k < kRays; ++k) {
+    obs[k] = rays[k] / kMaxRange;
   }
   obs[kRays] = std::sin(relative_yaw);
   obs[kRays + 1] = std::cos(relative_yaw);

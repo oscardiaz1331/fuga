@@ -191,6 +191,7 @@ recompensa (en `env.py`):
 | querer avanzar y no moverse (encajado) | −0,3 | no quedarse empujando un muro (v2, sección 1.9) |
 | estar a menos de 0,25 m de un muro | −1 por metro de menos | ir por el centro del pasillo (v2) |
 | entrar en una celda nueva | +0,5 | explorar en vez de dar vueltas en el sitio |
+| acercarse a la frontera del grafo | +0,5 por metro (y −0,5 al alejarse) | seguir la indicación del grafo (v8, sección 1.13) |
 | salir del laberinto | +10 + 0,5 × celdas sin visitar | el objetivo; salir nunca paga menos que seguir explorando |
 
 El bonus de celda es **reward shaping**: una pista intermedia. Sin ella, al
@@ -323,6 +324,48 @@ relación con el éxito. Lo que se mira:
 - **Varias semillas:** RL es muy ruidoso. Aquí hay una semilla por versión, así
   que las diferencias pequeñas son orientativas.
 
+### 1.13 Dar el plan hecho: un grafo de celdas (v5–v8)
+
+Las marcas de v3 dicen por dónde se ha pasado en la celda **actual**. No dicen
+dónde queda algo sin explorar tres cruces más atrás. La pregunta de v5: si un
+grafo del laberinto le da esa respuesta ya calculada, ¿sale más veces?
+
+`CellGraph` (en `env.py`) es el explorador de fronteras de N5 reducido a una
+rejilla de celdas:
+
+1. **Leer.** Cerca del centro de una celda, mira el rayo hacia cada uno de sus
+   cuatro lados. Si pasa 0,3 m del borde, ese lado está abierto.
+2. **Buscar.** Una búsqueda en anchura recorre las celdas visitadas por sus
+   lados abiertos hasta la primera celda nunca visitada: la frontera.
+3. **Decir solo el primer paso.** La observación lleva 4 números más (delante,
+   izquierda, detrás, derecha): un 1 en el lado por el que empieza ese camino.
+   Cuatro ceros significan «no lo sé»: aún no ha leído esta celda o no queda
+   nada por explorar.
+
+Cada versión cambia una pieza:
+
+| Versión | Red | Qué cambia |
+| --- | --- | --- |
+| v5 | LSTM | v3 + la indicación del grafo en la observación |
+| v6 | atención | v4 + la indicación del grafo en la observación |
+| v7 | atención | v6 leyendo la celda a 0,35 m de su centro, no a 0,25 m |
+| v8 | atención | v7 + recompensa por acercarse a la frontera |
+
+**El radio de lectura (v7).** Desde una puerta, los rayos rozan las esquinas y
+la lectura parpadea, así que solo se lee cerca del centro. Si la zona es
+demasiado pequeña, el robot cruza la celda sin leerla y se queda sin
+indicación.
+
+**La recompensa por potencial (v8).** Es la forma γΦ(s') − Φ(s) de la sección
+1.9, con Φ = −0,5 × metros hasta la frontera. Acercarse paga y alejarse cobra
+lo mismo, así que dar vueltas no renta. Al llegar a la frontera aparece otra
+más lejos, Φ baja de golpe y se devuelve lo cobrado: la suma del episodio
+depende casi solo del punto de partida. Por eso no cambia cuál es la mejor
+política, solo lo fácil que es encontrarla. Para que se cumpla, γ tiene que ser
+el mismo que usa PPO (`GAMMA` en `env.py`).
+
+Si ayuda o no, en la sección 2.4.
+
 ---
 
 ## Parte 2 · Qué hay en N9
@@ -331,11 +374,14 @@ relación con el éxito. Lo que se mira:
 
 | Pieza | Dónde | Qué hace |
 | --- | --- | --- |
-| Laberintos | `fuga_rl/maze.py` | carga `maze.pgm` + `meta.yaml` de maze2world; `generate_pool()` crea los pools de entrenamiento (semillas 1000…1399), validación (2000…2099) y test (1…100), de 3×3 a 7×7 y dificultad 0…10, y `hard` (3000…3129), de 8×8 a 12×12 con todos los generadores y salas. No están en git: salen idénticos de sus semillas |
-| Entorno | `fuga_rl/env.py` | `FugaMazeEnv`: 36 rayos (uno cada 10°, hasta 4 m), yaw, marcas de Trémaux, 5 acciones a 10 Hz, choques con deslizamiento por el muro, salida = 0,2 m fuera del borde (como el juez) |
+| Laberintos | `fuga_rl/maze.py` | carga `maze.pgm` + `meta.yaml` de maze2world; `generate_pool()` crea los pools de entrenamiento (semillas 1000…1399), validación (2000…2099) y test (1…100), de 3×3 a 7×7 y dificultad 0…10, y `hard` (3000…3129), de 8×8 a 12×12 con todos los generadores y salas. Para entrenar con ese estilo sin tocar `hard`: `big_train` (4000…4399) y `big_val` (5000…5099), de 3×3 a 12×12. No están en git: salen idénticos de sus semillas |
+| Entorno | `fuga_rl/env.py` | `FugaMazeEnv`: 36 rayos (uno cada 10°, hasta 4 m), yaw, marcas de Trémaux, `CellGraph` (sección 1.13), 5 acciones a 10 Hz, choques con deslizamiento por el muro, salida = 0,2 m fuera del borde (como el juez) |
 | Entrenamiento | `fuga_rl/train.py` | RecurrentPPO, LSTM de 64, 16 entornos; `--attention`: v4 (sección 2.4) |
 | Atención (v4) | `fuga_rl/attention.py` | ventana de 32 observaciones (`FrameStackObservation`) y transformer como `BaseFeaturesExtractor` |
 | Evaluación | `fuga_rl/evaluate.py` | un episodio por laberinto, tabla por dificultad; `--stochastic`, `--randomized`; la red sale del `config.json` del run |
+| Sonda del grafo | `fuga_rl/graph_probe.py` | ¿usa la red la indicación de `CellGraph`? La falsea, cuenta cuánto la obedece y la compara con un conductor que la sigue siempre (sección 2.4) |
+| Conductor en C++ | `fuga_agents/graph_driver.*`, `graph_explorer.*` | el mismo conductor como agente de ROS; `test_graph_driver` repite un episodio grabado en Python |
+| Conductor | `fuga_rl/driver.py` | sale de todos los laberintos 2D sin red: `CellGraph`, odometría de ruedas y corrección con los muros (sección 2.4) |
 | Export | `fuga_rl/export_onnx.py` | ONNX del actor + fichero de paridad (pose, observación y logits por paso) |
 | Tests Python | `tests/test_env.py`, `test_export.py`, `test_attention.py` | rayos, choques, atasco, cercanía, marcas, salida, truncado, yaw, export, ventana |
 | Observación C++ | `fuga_agents/policy_observation.*` | `/scan` → los mismos 36 rayos; `TremauxMarks`; `sample()`; gtest |
@@ -387,7 +433,9 @@ uv run python -m fuga_rl.maze --out mazes
 uv run pytest
 
 # Entrenar (~30 min en CPU, checkpoints cada 500k pasos)
-uv run python -m fuga_rl.train --steps 3000000 --out runs/ppo_lstm
+# v3, la que exporta export_onnx; las demás versiones, en el docstring de train.py
+uv run python -m fuga_rl.train --features marks --rewards stuck wall \
+  --steps 3000000 --out runs/ppo_lstm
 # Elegir checkpoint en validación (muestreando, como en el robot)...
 for m in runs/ppo_lstm/ckpt_*_steps.zip; do
   echo "$m $(uv run python -m fuga_rl.evaluate $m --mazes mazes/val --stochastic | grep todas)"
@@ -409,7 +457,7 @@ entorno, para no tocar el de CPU que usan la CI y `uv run`:
 
 ```bash
 UV_PROJECT_ENVIRONMENT=.venv-cuda uv run --group cuda --no-group cpu \
-  python -m fuga_rl.train --attention --out runs/attn
+  python -m fuga_rl.train --features marks --rewards stuck wall --attention --out runs/attn
 uv run python -m fuga_rl.evaluate runs/attn/model.zip --mazes mazes/val --stochastic
 ```
 
@@ -424,7 +472,9 @@ enlazada al run que la entrenó. El enlace es `mlflow_run_id` en `config.json`.
 ```bash
 # Todo desde tools/fuga_rl: uv run usa el entorno de la carpeta actual.
 # Terminal 1, el servidor (no devuelve el control; datos en mlflow.db y mlartifacts/)
-uv run mlflow server --backend-store-uri sqlite:///mlflow.db --port 5000
+# Sin los procesos para LLM, que aquí no se usan y ocupan unos 2 GB
+MLFLOW_SERVER_ENABLE_JOB_EXECUTION=false \
+  uv run mlflow server --backend-store-uri sqlite:///mlflow.db --port 5000 --workers 1
 # Terminal 2, donde se entrena o evalúa (export solo vale en esta terminal)
 export MLFLOW_TRACKING_URI=http://localhost:5000   # web en http://localhost:5000
 # Una vez: los runs de antes de MLflow (curvas de su train.log) y results.csv
@@ -437,7 +487,7 @@ rclcpp usa casi 1 GB.
 
 ### 2.4 Resultados
 
-Cada versión cambia una sola cosa respecto a la anterior, se entrena 3 M pasos
+Cada versión cambia una sola cosa respecto a otra anterior, se entrena 3 M pasos
 (unos 30 min en CPU, ~1800 pasos/s con 16 entornos) y se elige su checkpoint en
 validación.
 
@@ -447,6 +497,10 @@ validación.
 | v2 | + castigo por atasco y por cercanía | 38 % | 61 % | — | 6 salen (1 `no_start`) |
 | v3 | + marcas de Trémaux en la observación | — | 87 % (2,5M) | **83 %** | sin medir |
 | v4 | la LSTM de v3 cambiada por atención | — | 90 % (3M) | **89 %** | sin desplegar |
+| v5 | v3 + grafo de celdas | — | 75 % (1M) | — | sin desplegar |
+| v6 | v4 + grafo de celdas | — | 76 % (1,5M) | — | sin desplegar |
+| v7 | v6 leyendo la celda a 0,35 m del centro | — | 90 % (2,5M) | — | sin desplegar |
+| v8 | v7 + recompensa hacia la frontera | — | 88 % (2,5M) | — | sin desplegar |
 
 Checkpoints de v3 en validación (muestreando): 1M 85 %, 1,5M 68 %, 2M 70 %,
 **2,5M 87 %**, 3M 84 %. El modelo en `src/fuga_agents/models/` es v3 a 2,5M.
@@ -496,6 +550,207 @@ Dos lecciones por el camino:
   Para la LSTM pequeña de v1–v3, la GPU no ayuda: cada paso decide con un
   lote de solo 16 y pesa más lanzar el cálculo que hacerlo. Con dos
   transformers sobre 32 pasos, la actualización sí es trabajo de GPU.
+
+#### v5–v8: el grafo no ayuda
+
+Checkpoints en validación (muestreando):
+
+| Versión | 1M | 1,5M | 2M | 2,5M | 3M |
+| --- | --- | --- | --- | --- | --- |
+| v5 | **75 %** | 71 % | 56 % | 74 % | 69 % |
+| v6 | 6 % | **76 %** | 70 % | 72 % | 62 % |
+| v7 | 32 % | 72 % | 81 % | **90 %** | 89 % |
+| v8 | 32 % | 58 % | 79 % | **88 %** | 83 % |
+
+En validación, v5 y v6 quedan por debajo de v3 y v4; v7 y v8 solo los
+igualan. Como ahí ya casi todo sale, se comparan también en `hard`: 124
+laberintos de 8×8 a 12×12, más grandes que los de entrenamiento. Cada modelo
+se evalúa dos veces, con distinta semilla al muestrear las acciones:
+
+| Conductor | `hard`, 1.ª vez | `hard`, 2.ª vez |
+| --- | --- | --- |
+| v3 (LSTM + marcas) | 52 % | 51 % |
+| v4 (atención + marcas) | 53 % | 55 % |
+| v7 (atención + marcas + grafo) | 41 % | 43 % |
+| v8 (v7 + recompensa hacia la frontera) | 42 % | 40 % |
+| obedecer siempre al grafo, sin red | **100 %** | — |
+
+La última fila es un conductor escrito a mano: gira hacia el lado que dice el
+grafo y avanza hasta el centro de la celda siguiente. También saca el 100 % en
+validación. Juega con ventaja (posición exacta, sin ruido ni deriva), pero
+demuestra que **la indicación es buena**. El problema es lo que la red hace con
+ella.
+
+**¿La usa la red?** Con el modelo ya entrenado, se falsea la indicación y se
+mira si cambia el éxito:
+
+| Modelo y laberintos | Indicación real | A cero | Al revés |
+| --- | --- | --- | --- |
+| v6, validación | 72 % | 70 % | 60 % |
+| v7, validación | 88 % | 86 % | 78 % |
+| v8, validación | 90 % | 85 % | 73 % |
+| v7, `hard` | 43 % | 46 % | 36 % |
+| v8, `hard` | 40 % | 40 % | 23 % |
+
+- **Al revés, empeora** (v8 es el que más cae): la red sí la mira.
+- **A cero, casi no cambia:** tenerla no hace que salga más veces que con los
+  rayos y las marcas.
+
+¿Y la obedece? Cuando la indicación manda volver sobre celdas ya
+visitadas, que es justo lo que los rayos no enseñan, en `hard` la siguen v7 el
+54 % de las veces y v8 el 55 %. v3 y v4, que **no la reciben**, van por ese
+mismo lado el 52 % y el 50 %. Al ponérsela a cero, v7 pasa del 55 % al 52 % en
+`hard`. En validación sí se nota (del 80 % al 63 %): en laberintos pequeños le
+hace algo de caso, pero ahí no la necesita para salir.
+
+**El radio de lectura sí era un problema**, aunque arreglarlo no basta. En
+validación, el 36 % de las veces v6 salía de una celda sin indicación; v7, el
+5 %. Pero v7 sin indicación sigue en el 86 %, así que su mejora sobre v6 no
+viene de usarla al conducir. Con una semilla por versión, parte puede ser azar
+del entrenamiento.
+
+**Por qué no aprende a obedecer.** Esto son hipótesis, sin comprobar:
+
+- En los laberintos de entrenamiento (hasta 7×7), rayos y marcas ya bastan
+  para salir cerca del 90 % de las veces. Queda poca recompensa por ganar
+  obedeciendo, y PPO aprende de esa diferencia.
+- Tres de cada cuatro veces (en validación) la indicación señala una celda
+  nueva contigua, algo que los rayos ya enseñan. Solo añade información al
+  volver atrás: una de cada cinco veces ahí, una de cada tres en `hard`.
+
+**Conclusión: se queda v3 y el grafo no se porta a C++.** La condición era ganar
+a v3, y no lo hace. Las lecciones:
+
+- **Dar una entrada útil no es enseñar a usarla.** Antes de culpar a la
+  entrada, mide qué saca un conductor que la sigue al pie de la letra.
+- **Falsear una entrada** en un modelo entrenado dice en minutos si la usa, sin
+  reentrenar.
+- **Si la respuesta se puede calcular, quizá no haga falta aprenderla.** Una
+  búsqueda en anchura con un control sencillo gana en validación a las ocho
+  políticas. Es el reparto de N5: el explorador decide adónde ir y otro se ocupa de llegar.
+
+Límites: una sola semilla de entrenamiento por versión, y todo en 2D. El
+entrenamiento de v5 se cortó y se reanudó desde el checkpoint de 500k. El pool
+`test` no se ha mirado con v5–v8, porque ninguna era candidata a desplegarse.
+
+Para repetir estas medidas (desde `tools/fuga_rl`; `--mazes mazes/hard` para
+`hard`, `--seed 11` para la segunda vez y la indicación falseada):
+
+```bash
+uv run python -m fuga_rl.graph_probe --driver     # obedecer siempre, sin red
+uv run python -m fuga_rl.graph_probe runs/attn_graph_r035_v7/ckpt_2500000_steps.zip \
+  --hint reverse --seed 11                        # o zero, o real
+# v3 y v4 no tienen grafo: se miden con el radio de v7
+uv run python -m fuga_rl.graph_probe runs/attn/ckpt_3000000_steps.zip --read-radius 0.35
+```
+
+#### v9–v11: entrenar con laberintos grandes empeora
+
+La idea: si las redes fallan en `hard`, que entrenen con laberintos así. El pool
+`big_train` mezcla de 3×3 a 12×12, con todos los generadores y salas; el
+checkpoint se elige en `big_val`.
+
+| Versión | Receta | Pasos |
+| --- | --- | --- |
+| v9 | v4 en `big_train`, desde cero | 3M |
+| v10 | v7 (con grafo) en `big_train`, desde cero | 3M |
+| v11 | seguir desde v4, ya entrenada con pequeños, en `big_train` | 3M + 3M |
+
+Éxito de cada checkpoint en `big_val` (pasos en `big_train`):
+
+| Versión | 0,5M | 1M | 1,5M | 2M | 2,5M | 3M |
+| --- | --- | --- | --- | --- | --- | --- |
+| v9 | 7 % | 20 % | 28 % | 43 % | 51 % | **56 %** |
+| v10 | 28 % | 20 % | 33 % | **42 %** | 39 % | 40 % |
+| v11 | **66 %** | 46 % | 53 % | 39 % | 58 % | 31 % |
+
+El mejor de cada una, frente a v3 y v4:
+
+| Versión | `val` | `big_val` | `hard` (dos semillas) |
+| --- | --- | --- | --- |
+| v3 | 87 % | 74 % | 52 / 51 % |
+| v4 | **90 %** | **74 %** | **53 / 55 %** |
+| v9 | 72 % | 56 % | 36 / 35 % |
+| v10 | 56 % | 42 % | 14 / 16 % |
+| v11 | 76 % | 66 % | 35 / 38 % |
+
+- **No es solo que al principio no encuentre la salida.** Era la explicación
+  fácil para v9, pero v11 ya sabía encontrarla y también empeoró.
+- **El grafo sigue sin ayudar:** con la indicación a cero, v10 saca el mismo 16 %.
+- **Hipótesis, sin comprobar:** el entrenamiento se llena de robots perdidos. Un
+  episodio fallido dura de media unos 3500 pasos en `big_train`, frente a 1700 en
+  `train`: unos dos tercios de los pasos de v11 salen de episodios fallidos.
+
+Límites: un entrenamiento por versión, y `big_train` cambia a la vez el tamaño,
+los generadores y las salas, así que no se sabe cuál de los tres pesa más.
+
+#### Un conductor que sale siempre
+
+Objetivo: escapar de **todos** los laberintos, no del 50 %. Dar más tiempo a
+las redes no basta: con el límite de pasos multiplicado por 5, en `hard` v3 pasa
+del 49 % al 57 % y v4 del 50 % al 60 %. Se quedan dando vueltas.
+
+El grafo sí da esa garantía: si cada tramo lleva a una celda nueva y hay un
+número finito de celdas, al final aparece la salida. El conductor de la tabla de
+arriba conocía su posición exacta, así que `fuga_rl/driver.py` usa solo lo que
+hay en Gazebo: los rayos y una odometría de ruedas, que deriva y **sigue sumando
+aunque el robot empuje un muro**. Al quitarle la ventaja salieron tres fallos:
+
+| Fallo | Qué pasaba | Arreglo |
+| --- | --- | --- |
+| Hueco falso | un rayo perdido dibuja una abertura y el robot empuja el muro para siempre | volver a leer el lado mientras va hacia él |
+| Indecisión | entre dos celdas, 1 cm de corrección cambia la celda y el destino: gira a un lado y a otro sin avanzar | decidir solo en el centro de la celda y mantener el destino |
+| Deriva | el grafo apunta las paredes en la celda equivocada | ajustar la posición en cada paso: los muros están en una rejilla de 1 m (mínimos cuadrados sobre x, y, yaw y grosor del muro) |
+
+Resultado con el límite de tiempo multiplicado por 5, en los seis pools (1202
+laberintos):
+
+| Condición | Salen |
+| --- | --- |
+| Sin ruido | **1202 de 1202** |
+| Con el ruido de entrenamiento | **1202 de 1202** |
+| Con ruido y hasta un 5 % de error en las ruedas | **1202 de 1202** |
+
+En `hard`, con ruido y ese 5 %, quitar la corrección con los muros lo deja en 64
+de 124. Con ella aguanta incluso un 20 % de error (124 de 124).
+
+El precio es el tiempo: 313 s de media en `hard` y 7,3 veces el camino óptimo,
+porque siempre va a la frontera más cercana. Con el límite normal salen 119 de
+124. Ahí es donde una red podría ayudar: eligiendo **a qué** frontera ir, no cómo
+moverse.
+
+**En Gazebo**, portado a C++ (`graph_explorer`): 13 laberintos de `hard`, uno por
+generador, sin SLAM, sin Nav2 y sin detector de tags. **Salen los 13**:
+
+| Laberinto | Gazebo | El mismo en 2D | Deriva máxima de `/odom` |
+| --- | --- | --- | --- |
+| `aldous_broder` 9×12 | 584 s | 569 s | 11,6 m y 74° |
+| `binary_tree` 9×12, salas | 210 s | 204 s | 0,9 m y 14° |
+| `cellular_automaton` 9×9, salas | 49 s | 49 s | 0,3 m y 5° |
+| `dfs` 12×12 | 264 s | 257 s | 1,4 m y 11° |
+| `ellers` 10×10 | 579 s | 564 s | 3,0 m y 36° |
+| `growing_tree` 11×11, salas | 489 s | 479 s | 2,9 m y 34° |
+| `houston` 12×9 | 643 s | 628 s | 2,4 m y 38° |
+| `hunt_and_kill` 12×9 | 503 s | 492 s | 2,1 m y 22° |
+| `kruskal` 9×11, salas | 232 s | 226 s | 2,2 m y 32° |
+| `prim` 12×12, salas | 797 s | 778 s | 3,1 m y 20° |
+| `recursive_division` 11×8 | 164 s | 161 s | 2,5 m y 30° |
+| `sidewinder` 10×9 | 32 s | 33 s | 0,3 m y 8° |
+| `wilson` 9×11, salas | 479 s | 467 s | 3,5 m y 19° |
+
+- **El 2D predice Gazebo** con un error de alrededor del 3 % en el tiempo.
+- **La odometría sola no valdría:** con más de media celda de deriva, el robot
+  apunta las paredes en la celda de al lado. Con los muros no se perdió nunca.
+- `wilson` hubo que lanzarlo dos veces: la primera, la carrera no llegó a empezar
+  por un fallo de `race.launch.py`, ya corregido (`knowledge.md`, sección 12).
+
+Límites: supone muros en una rejilla de celdas de 1 m y que el robot empieza
+centrado y con yaw conocido. Es una carrera por laberinto.
+
+```bash
+uv run python -m fuga_rl.driver --mazes mazes/hard --limit 5 --randomized --odom-error 0.05
+# --no-snap: sin la corrección con los muros
+```
 
 #### v1 en detalle
 
@@ -565,3 +820,6 @@ El bucle de siempre: cambia una cosa, entrena poco (300k pasos, ~3 min) y mira
 7. **Rompe el contrato:** cambia `MAX_RANGE` en `env.py` sin tocar el C++,
    exporta y compila. ¿Qué test lo detecta? (pista: ninguno, y por eso hay que
    cambiar los dos lados a la vez).
+8. **Haz que obedecer al grafo importe:** entrena v7 en laberintos de 8×8 a
+   12×12 (con semillas que no sean las de `hard`) y repite la prueba de poner la
+   indicación a cero. ¿Ahora sí la echa de menos?

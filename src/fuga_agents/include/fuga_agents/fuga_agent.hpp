@@ -14,6 +14,16 @@
 
 namespace fuga_agents
 {
+inline constexpr double kExitApproach = 0.4;     // punto delante del hueco, por dentro
+inline constexpr double kExitLeave = 0.8;        // punto detrás del hueco, por fuera
+inline constexpr double kWaypointTolerance = 0.1;
+
+// Puntos para cruzar el hueco door en la dirección out (unitaria, hacia fuera). El de
+// delante sobra solo si el robot ya lo ha pasado y está alineado con el hueco: desde la
+// celda de al lado, ir directo fuera choca con el marco
+std::vector<tf2::Vector3> plan_exit(
+  const tf2::Vector3 & robot, const tf2::Vector3 & door, const tf2::Vector3 & out);
+
 // Base de todos los agentes. Los hijos llaman a step() en su bucle (callback o timer)
 // e implementan do_step(). Si se ve el tag de una salida cerca, step() deja de llamar
 // a do_step() y lleva el robot a través del hueco.
@@ -43,9 +53,6 @@ private:
 
   static constexpr double kTagMaxAge = 5.0;        // s
   static constexpr double kMaxTagDistance = 1.5;   // más lejos, la recta al hueco puede cruzar muros
-  static constexpr double kExitApproach = 0.4;     // punto delante del hueco, por dentro
-  static constexpr double kExitLeave = 0.8;        // punto detrás del hueco, por fuera
-  static constexpr double kWaypointTolerance = 0.1;
   static constexpr double kHeadingTolerance = 0.3;  // rad: solo avanza si mira al punto
   static constexpr double kTurnGain = 1.5;
   static constexpr double kMaxTurn = 1.0;    // rad/s
